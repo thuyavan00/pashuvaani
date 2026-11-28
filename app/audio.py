@@ -1,0 +1,57 @@
+"""ffmpeg helpers: noise reduction before speech-to-text, and WhatsApp voice-note encoding."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# Farm noise is mostly low rumble (generators, wind, animals) plus broadband hiss.
+# highpass cuts rumble, afftdn removes stationary noise, speechnorm evens out quiet/far speakers.
+DENOISE_FILTER = "highpass=f=120,lowpass=f=7000,afftdn=nf=-25,speechnorm=e=6:r=0.0001:l=1"
+
+
+async def _run(*args: str) -> bytes:
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    out, err = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"{args[0]} failed: {err.decode(errors='ignore')[-400:]}")
+    return out
+
+
+async def duration_seconds(path: Path) -> float:
+    out = await _run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path))
+    try:
+        return float(json.loads(out)["format"]["duration"])
+    except (KeyError, ValueError, TypeError):
+        return 0.0
+
+
+async def denoise_to_wav(src: Path) -> Path:
+    """Decode any input (WhatsApp sends OGG/Opus) into denoised 16 kHz mono WAV for STT."""
+    dst = src.with_suffix(".clean.wav")
+    await _run("ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-af", DENOISE_FILTER,
+               "-ac", "1", "-ar", "16000", str(dst))
+    return dst
+
+
+async def to_whatsapp_voice(src: Path) -> Path:
+    """WhatsApp renders a voice note (with waveform) only for OGG/Opus mono."""
+    dst = src.with_suffix(".ogg")
+    await _run("ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:a", "libopus", "-b:a", "24k",
+               "-ac", "1", "-ar", "16000", "-application", "voip", str(dst))
+    return dst
+
+
+async def concat_wavs(parts: list[Path], dst: Path) -> Path:
+    if len(parts) == 1:
+        return parts[0]
+    lst = dst.with_suffix(".txt")
+    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts))
+    await _run("ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), str(dst))
+    return dst

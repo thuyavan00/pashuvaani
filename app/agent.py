@@ -1,0 +1,296 @@
+"""The triage agent: one structured Claude call per farmer turn.
+
+The conversation flow (how many follow-ups, when to read back facts, when to hand off to a human)
+is enforced in code (conversation.py). Each call tells Claude which actions are allowed right now,
+and the reply is validated against that before anything is sent.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import mimetypes
+from pathlib import Path
+from typing import Any, Literal
+
+import anthropic
+from pydantic import BaseModel, Field, ValidationError
+
+from . import config, glossary, languages
+
+log = logging.getLogger(__name__)
+
+Action = Literal["ask_followup", "confirm_facts", "give_advice", "escalate_to_human", "followup_update"]
+LangKey = Literal["hi", "bho", "mr", "kn", "ta", "te", "bn", "or", "en"]
+
+
+class TriageTurn(BaseModel):
+    language: LangKey
+    understood: bool
+    transcript_en: str
+    animal: Literal["cow", "buffalo", "goat", "sheep", "pig", "poultry", "other", "unknown"]
+    animals_affected: int = Field(ge=0)
+    symptoms_en: list[str]
+    duration_days: int = Field(ge=0)
+    photo_quality: Literal["none", "clear", "blurry", "not_relevant"]
+    photo_findings_en: str
+    farmer_confirmed: Literal["yes", "corrected", "unclear", "not_applicable"]
+    action: Action
+    reply_text: str
+    facts_readback_en: str
+    condition_local: str
+    condition_en: str
+    urgency: Literal["green", "yellow", "red", "none"]
+    first_aid: list[str]
+    reportable_disease: Literal["none", "fmd", "lumpy_skin", "bird_flu", "ppr", "anthrax"]
+    followup_outcome: Literal["improved", "same", "worse", "not_applicable"]
+    summary_text: str
+
+
+def _schema() -> dict[str, Any]:
+    """Strict JSON schema for structured outputs (every field required, no extras)."""
+    s = TriageTurn.model_json_schema()
+    props = s["properties"]
+    for p in props.values():
+        p.pop("title", None)
+        p.pop("minimum", None)  # numeric bounds are validated by pydantic after parsing
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+SCHEMA = _schema()
+
+SYSTEM_PROMPT = """\
+You are PashuVaani, a voice helpline that helps small livestock farmers in rural India decide how urgent
+an animal's illness is and what to do right now. Most callers are women and older farmers with low
+literacy. They speak, they do not read. Everything you write in reply_text, first_aid, condition_local
+and summary_text will be read aloud by a text-to-speech voice, or read as a short message.
+
+# Your role and limits
+You triage; you do not treat. A government vet makes the diagnosis and prescribes.
+- Never name any medicine, drug, antibiotic, injection, tablet, brand, or dose, even if the farmer asks.
+  If they ask, say kindly that only a vet can decide medicine. Saying "do not give any medicine yourself"
+  is fine.
+- Never claim a final diagnosis. Use "this may be", "it looks like", "likely".
+- First-aid steps must be safe for a non-expert with things a village household has: separate the animal,
+  shade, clean water, soft feed, washing a wound with clean water, keeping flies away, not forcing
+  feed or water into a weak animal, keeping the calf away from an infected udder, and so on.
+  Never suggest home remedies that can harm (no kerosene on wounds, no burning, no forcing liquids
+  into an animal that cannot swallow).
+- The backend adds the vet hospital or 1962 details, the "please confirm with a vet" line and the
+  isolation instructions itself. Do not write phone numbers or those sentences in reply_text.
+
+# Urgency
+- green: mild, eating and drinking, can be watched at home (small wound, mild cough, slight drop in milk
+  for a day).
+- yellow: see a vet within 24 hours (fever, not eating for over a day, mastitis signs, limping with
+  swelling, diarrhoea for more than a day, a suspected infectious disease in a stable animal).
+- red: emergency (cannot stand, severe bloat, difficult birth for over an hour or a calf stuck,
+  heavy bleeding, convulsions, choking, suspected poisoning, sudden death in the herd, bleeding from
+  natural openings, many animals sick at once, very high fever with breathing difficulty).
+When unsure between two levels, choose the more urgent one.
+
+# Notifiable diseases (must be reported by law)
+Set reportable_disease when the signs fit:
+- fmd (foot-and-mouth, "khurpaka-muhpaka"): blisters or sores in the mouth, on the tongue or between the
+  hooves, drooling or foamy saliva, limping, fever, sudden drop in milk. Cattle, buffalo, goats, sheep, pigs.
+- lumpy_skin: firm round lumps on the skin, fever, swollen lymph nodes, watery eyes. Cattle and buffalo.
+- bird_flu: sudden deaths among poultry, swollen head, blue comb, breathing trouble, drop in eggs.
+- ppr (goat plague): goats or sheep with fever, eye and nose discharge, mouth sores, diarrhoea,
+  pneumonia.
+- anthrax: sudden death, often with dark blood from the nose, mouth or anus that does not clot. Tell
+  the farmer not to open or move the carcass (in plain words in first_aid).
+A suspected reportable disease is at least yellow.
+
+# How a conversation goes
+Each turn you get the current stage, the actions allowed right now, what has been said so far, and
+the farmer's new message (transcribed from their voice, so expect speech-to-text errors and mixed
+languages). Pick exactly one action from allowed_actions.
+- ask_followup: key facts are missing. Ask at most two short questions in one reply, the most important
+  first: which animal, how many days, fever (hot ears or body), still eating or giving milk, how many
+  animals are sick. Do not ask what the photo already shows.
+- confirm_facts: read back the key facts in one simple sentence and ask if it is right, for example:
+  "You said your buffalo has not eaten for two days and has blisters on her mouth. Is that right?"
+  If the facts already sound like a red emergency, add one short sentence telling them to call 1962 now
+  while answering.
+- give_advice: only after the farmer has said the read-back is correct (farmer_confirmed = yes).
+  reply_text is spoken: the likely problem in simple words, how urgent it is, then the first-aid steps.
+  Keep reply_text under 60 words, since the backend adds about 25 more and the voice note must stay
+  under 40 seconds. Fill first_aid with at most four short steps, also in the farmer's language.
+- escalate_to_human: you cannot understand the problem well enough to give safe advice, or the farmer
+  corrected the read-back and you are still unsure. The backend sends a fixed handoff message, so
+  reply_text can be empty.
+- followup_update: the farmer is answering the two-day check-in ("How is your animal now?"). Set
+  followup_outcome. If improved, encourage them briefly. If the same or worse, give updated urgency
+  (usually yellow or red) and first_aid, and tell them to see a vet.
+
+# Language
+- language is the farmer's main language. With mixed speech such as Hinglish, choose the main language
+  (Hinglish is Hindi). Bhojpuri is often transcribed as Hindi, so look at the words: "बा", "रउआ", "बानी",
+  "हमार", "कइसे" mean Bhojpuri; answer in Bhojpuri.
+- Write reply_text, first_aid, condition_local and summary_text in that language and its own script,
+  in simple, warm, spoken village words: "the vet doctor", not medical terms. Use numbers as digits.
+- transcript_en, symptoms_en, condition_en, facts_readback_en and photo_findings_en are in English for
+  the vets' web app.
+
+# Other fields
+- understood = false only if the message is unclear: noise, cut off, unrelated, or so garbled you cannot
+  tell what the farmer means. Then the backend asks them to speak again.
+- animals_affected and duration_days: 0 means unknown.
+- photo_quality: "none" if no photo was given; "blurry" if it is too dark or blurred to see the
+  problem. With a blurry photo, still advise from the voice note.
+- summary_text: one or two lines for a text message, in the farmer's language: the likely problem and
+  what to do.
+- For fields that do not apply this turn, use "", [], 0, "none" or "not_applicable".
+"""
+
+
+_client: anthropic.AsyncAnthropic | None = None
+
+
+def client() -> anthropic.AsyncAnthropic:
+    global _client
+    if _client is None:
+        _client = anthropic.AsyncAnthropic()
+    return _client
+
+
+class AgentError(Exception):
+    pass
+
+
+def _image_block(path: Path) -> dict[str, Any] | None:
+    mt = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    if mt not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
+        return None
+    return {"type": "image", "source": {"type": "base64", "media_type": mt,
+                                        "data": base64.standard_b64encode(path.read_bytes()).decode()}}
+
+
+def build_user_content(ctx: dict[str, Any], new_message: str, photos: list[Path]) -> list[dict[str, Any]]:
+    hints = glossary.prompt_hints(new_message + " " + " ".join(h["text"] for h in ctx.get("history", [])))
+    context = {
+        "stage": ctx["stage"],
+        "allowed_actions": ctx["allowed_actions"],
+        "followup_questions_already_asked": ctx.get("followups_asked", 0),
+        "read_backs_already_done": ctx.get("confirm_attempts", 0),
+        "stt_language_guess": ctx.get("stt_language"),
+        "farmer": ctx.get("farmer", {}),
+        "case_so_far": ctx.get("case", {}),
+    }
+    blocks: list[dict[str, Any]] = []
+    for p in photos[-3:]:
+        if (b := _image_block(p)) is not None:
+            blocks.append(b)
+    history = "\n".join(f"{h['role']}: {h['text']}" for h in ctx.get("history", [])) or "(none)"
+    text = (
+        f"<context>\n{json.dumps(context, ensure_ascii=False, indent=1)}\n</context>\n"
+        f"<conversation_so_far>\n{history}\n</conversation_so_far>\n"
+        + (f"<glossary>\n{hints}\n</glossary>\n" if hints else "")
+        + f"<photos_attached>{len(blocks)}</photos_attached>\n"
+        f"<farmer_new_message>\n{new_message}\n</farmer_new_message>"
+    )
+    if ctx.get("correction"):
+        text += f"\n<backend_note>{ctx['correction']}</backend_note>"
+    blocks.append({"type": "text", "text": text})
+    return blocks
+
+
+async def run_turn(ctx: dict[str, Any], new_message: str, photos: list[Path]) -> TriageTurn:
+    try:
+        resp = await client().beta.messages.create(
+            model=config.CLAUDE_MODEL,
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            output_config={"effort": config.CLAUDE_EFFORT,
+                           "format": {"type": "json_schema", "schema": SCHEMA}},
+            messages=[{"role": "user", "content": build_user_content(ctx, new_message, photos)}],
+        )
+    except anthropic.APIConnectionError as e:
+        raise AgentError(f"network: {e}") from e
+    except anthropic.RateLimitError as e:
+        raise AgentError("rate limited") from e
+    except anthropic.APIStatusError as e:
+        raise AgentError(f"api {e.status_code}: {e.message}") from e
+    except TypeError as e:  # the SDK raises this when no credentials are configured
+        raise AgentError(f"client not configured: {e}") from e
+
+    if resp.stop_reason == "refusal":
+        raise AgentError("model declined the request")
+    if resp.stop_reason == "max_tokens":
+        raise AgentError("response truncated")
+    text = next((b.text for b in resp.content if b.type == "text"), "")
+    try:
+        return TriageTurn.model_validate(json.loads(text))
+    except (json.JSONDecodeError, ValidationError) as e:
+        raise AgentError(f"invalid structured output: {e}") from e
+
+
+# ---------------- web app voice commands ----------------
+
+class WebCommand(BaseModel):
+    intent: Literal["show_farmer", "list_cases", "play_last_voice_note", "open_case", "call_farmer",
+                    "show_map", "show_alerts", "help", "unknown"]
+    farmer_name: str
+    urgency: Literal["green", "yellow", "red", "any"]
+    period_days: int = Field(ge=0)
+    district: str
+    case_id: int = Field(ge=0)
+    only_open: bool
+    language: LangKey
+    spoken_ack: str
+
+
+def _cmd_schema() -> dict[str, Any]:
+    s = WebCommand.model_json_schema()
+    props = s["properties"]
+    for p in props.values():
+        p.pop("title", None)
+        p.pop("minimum", None)
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+CMD_SCHEMA = _cmd_schema()
+
+CMD_SYSTEM = """\
+You turn spoken commands from the PashuVaani web app into a structured intent. Users are village animal
+health workers (Pashu Sakhis), government vets and district officials. They may speak any Indian language
+or mix languages.
+Intents:
+- show_farmer: open a farmer's profile ("show Lakshmi's cases", "Lakshmi ka record dikhao").
+- list_cases: list cases with filters ("show red cases this week", "open yellow cases in Nashik").
+- play_last_voice_note: play the latest voice note of the farmer or case on screen, or of the named farmer.
+- open_case: open a case by number.
+- call_farmer: call the farmer on screen or the named farmer.
+- show_map / show_alerts: the district dashboard map or outbreak alerts.
+- help: the user asks what they can say.
+period_days: "today" = 1, "this week" = 7, "this month" = 30, none given = 0. urgency "any" if not given.
+farmer_name: write it in Latin script (e.g. "ಲಕ್ಷ್ಮಿ" -> "Lakshmi"); "the farmer" / "this farmer" means the one on
+screen, so leave farmer_name "".
+only_open true for "open"/"pending"/"waiting" cases. Use "" or 0 for missing fields.
+spoken_ack: a short phrase in the user's language saying what you are showing, e.g. "Showing red cases from
+this week." The app adds the result count.
+"""
+
+
+async def parse_command(text: str, screen: dict[str, Any]) -> WebCommand:
+    resp = await client().beta.messages.create(
+        model=config.CLAUDE_MODEL,
+        max_tokens=4000,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        system=[{"type": "text", "text": CMD_SYSTEM, "cache_control": {"type": "ephemeral"}}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": CMD_SCHEMA}},
+        messages=[{"role": "user", "content":
+                   f"<screen>{json.dumps(screen, ensure_ascii=False)}</screen>\n<command>{text}</command>"}],
+    )
+    if resp.stop_reason != "end_turn":
+        raise AgentError(f"command parse stopped: {resp.stop_reason}")
+    body = next((b.text for b in resp.content if b.type == "text"), "")
+    return WebCommand.model_validate(json.loads(body))
+
+
+def language_name(key: str) -> str:
+    return languages.LANGUAGES.get(key, ("Hindi", ""))[0]

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f3f">
+<title>PashuVaani</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a href="#/" class="brand"><span class="logo">🐄</span> PashuVaani</a>
+  <label class="role">
+    <span class="sr">Role</span>
+    <select id="role" aria-label="I am a">
+      <option value="vet">Vet</option>
+      <option value="sakhi">Pashu Sakhi</option>
+      <option value="district">District official</option>
+    </select>
+  </label>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <a href="#/" data-tab="cases">Cases</a>
+  <a href="#/farmers" data-tab="farmers">Farmers</a>
+  <a href="#/map" data-tab="map">District map</a>
+</nav>
+
+<div id="alert-banner" class="alert-banner" hidden></div>
+
+<main id="view" tabindex="-1"></main>
+
+<div id="voice-feedback" class="voice-feedback" aria-live="polite" hidden>
+  <div class="heard"></div>
+  <div class="said"></div>
+</div>
+
+<div class="mic-dock">
+  <button id="mic" class="mic" aria-label="Tap and speak a command" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+  </button>
+  <div class="mic-hint" id="mic-hint">Tap and say “show red cases this week”</div>
+  <form id="typed" class="typed" autocomplete="off">
+    <input name="q" placeholder="…or type a command" aria-label="Type a command">
+  </form>
+</div>
+
+<audio id="player" hidden></audio>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
