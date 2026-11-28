@@ -21,11 +21,25 @@ def nearest_hospital(lat: float | None, lon: float | None, max_km: float = 60.0)
     if lat is None or lon is None:
         return None
     best = None
-    for h in db.query("SELECT * FROM vet_hospitals"):
+    for h in db.query("SELECT * FROM vet_hospitals WHERE lat IS NOT NULL AND lon IS NOT NULL"):
         d = haversine_km(lat, lon, h["lat"], h["lon"])
         if d <= max_km and (best is None or d < best["distance_km"]):
-            best = {"name": h["name"], "phone": h["phone"], "district": h["district"], "distance_km": round(d, 1)}
+            best = {"id": h["id"], "name": h["name"], "phone": h["phone"], "district": h["district"],
+                    "doctor_name": h.get("doctor_name"), "distance_km": round(d, 1)}
     return best
+
+
+def doctor_for(lat: float | None, lon: float | None) -> dict[str, Any] | None:
+    """The doctor a new case is sent to: the nearest one with a known location, otherwise the first doctor
+    registered (today that is the only doctor, so every case reaches them)."""
+    near = nearest_hospital(lat, lon)
+    if near:
+        return near
+    h = db.one("SELECT * FROM vet_hospitals ORDER BY id LIMIT 1")
+    if not h:
+        return None
+    return {"id": h["id"], "name": h["name"], "phone": h["phone"] or "", "district": h["district"],
+            "doctor_name": h.get("doctor_name"), "distance_km": None}
 
 
 def district_for(lat: float, lon: float) -> str | None:

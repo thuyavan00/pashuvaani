@@ -7,7 +7,7 @@ services:
       - path: .env
         required: false
     environment:
-      # Set to 1 to enable /dev/simulate and /dev/run-followups (never on a public deployment)
+      # Set to 1 to enable /dev/run-followups (never on a public deployment)
       PASHUVAANI_DEV: ${PASHUVAANI_DEV:-0}
     ports:
       - "8000:8000"

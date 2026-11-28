@@ -1,0 +1,185 @@
+"""Google Gemini (free-tier friendly): the brain (triage, doctor voice commands) and the ears
+(speech-to-text with automatic language detection). Called over REST with httpx, no extra SDK.
+
+Structured output uses Gemini's `responseSchema` (an OpenAPI subset), converted from our JSON schemas.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import mimetypes
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from . import config
+
+log = logging.getLogger(__name__)
+BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+
+class GeminiError(Exception):
+    pass
+
+
+class GeminiBusy(GeminiError):
+    """The free-tier request limit was hit and did not clear after a short wait."""
+
+
+MAX_WAIT_SECONDS = 20.0
+
+
+def _retry_delay(body: dict[str, Any]) -> float | None:
+    for d in (body.get("error") or {}).get("details") or []:
+        if str(d.get("@type", "")).endswith("RetryInfo") and str(d.get("retryDelay", "")).endswith("s"):
+            try:
+                return float(d["retryDelay"][:-1])
+            except ValueError:
+                return None
+    return None
+
+
+def enabled() -> bool:
+    return bool(config.GEMINI_API_KEY)
+
+
+def to_gemini_schema(s: dict[str, Any]) -> dict[str, Any]:
+    """JSON Schema -> Gemini responseSchema: upper-case types, no additionalProperties/title/default/bounds."""
+    out: dict[str, Any] = {}
+    t = s.get("type")
+    if t:
+        out["type"] = t.upper()
+    if "enum" in s:
+        out["type"] = "STRING"
+        out["enum"] = [str(v) for v in s["enum"]]
+    if "properties" in s:
+        out["properties"] = {k: to_gemini_schema(v) for k, v in s["properties"].items()}
+        out["required"] = list(s.get("required", s["properties"].keys()))
+        out["propertyOrdering"] = list(s["properties"].keys())
+    if "items" in s:
+        out["items"] = to_gemini_schema(s["items"])
+    if "description" in s:
+        out["description"] = s["description"]
+    return out
+
+
+def image_part(path: Path) -> dict[str, Any] | None:
+    mt = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    if mt not in {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}:
+        return None
+    return {"inlineData": {"mimeType": mt, "data": base64.standard_b64encode(path.read_bytes()).decode()}}
+
+
+AUDIO_TYPES = {".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mp3", ".flac": "audio/flac",
+               ".aac": "audio/aac", ".m4a": "audio/aac", ".webm": "audio/webm", ".aiff": "audio/aiff"}
+
+
+def audio_part(path: Path) -> dict[str, Any]:
+    mt = AUDIO_TYPES.get(path.suffix.lower(), "audio/wav")
+    return {"inlineData": {"mimeType": mt, "data": base64.standard_b64encode(path.read_bytes()).decode()}}
+
+
+OVERLOADED = {500, 502, 503, 504}   # Google is busy ("high demand"): retry, then try the lighter model
+
+
+async def _post(model: str, body: dict[str, Any], timeout: float) -> httpx.Response:
+    try:
+        async with httpx.AsyncClient() as client:
+            return await client.post(f"{BASE}/{model}:generateContent", json=body, timeout=timeout,
+                                     headers={"x-goog-api-key": config.GEMINI_API_KEY})
+    except httpx.HTTPError as e:   # timeouts often have an empty message, so name the error type
+        raise GeminiError(f"network: {type(e).__name__} {e}".strip()) from e
+
+
+async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Response:
+    """Main model, retried once; then the fallback model (Flash-Lite). 429 = our free-tier limit,
+    5xx = Google overloaded, timeout/network = Google too slow. All of these are temporary, so they end in
+    GeminiBusy (the farmer hears "busy, speak again") rather than a hand-off to the vet."""
+    models = [config.GEMINI_MODEL]
+    if config.GEMINI_FALLBACK_MODEL and config.GEMINI_FALLBACK_MODEL != config.GEMINI_MODEL:
+        models.append(config.GEMINI_FALLBACK_MODEL)
+    last = ""
+    for model in models:
+        for attempt in range(2):
+            try:
+                r = await _post(model, body, timeout)
+            except GeminiError as e:   # timed out or unreachable: don't wait again, try the next model
+                last = f"{model} {e}"
+                break
+            if r.status_code not in OVERLOADED and r.status_code != 429:
+                if r.status_code >= 400:
+                    raise GeminiError(f"api {r.status_code} ({model}): {r.text[:300]}")
+                return r
+            if r.status_code == 429:
+                try:
+                    delay = _retry_delay(r.json())
+                except ValueError:
+                    delay = None
+                delay = 10.0 if delay is None else delay
+                last = f"free-tier limit reached on {model} (retry in {delay:.0f}s)"
+            else:
+                delay = 3.0
+                last = f"{model} overloaded ({r.status_code})"
+            if attempt == 1 or delay > MAX_WAIT_SECONDS:
+                break   # give up on this model; try the next one
+            log.warning("Gemini: %s; waiting %.0fs and retrying", last, delay)
+            await asyncio.sleep(delay + 0.5)
+        log.warning("Gemini: %s; switching model" if model != models[-1] else "Gemini: %s", last)
+    raise GeminiBusy(last)
+
+
+async def generate_json(system: str, parts: list[dict[str, Any]], schema: dict[str, Any],
+                        temperature: float = 0.2, timeout: float = 45) -> dict[str, Any]:
+    """One structured-output call. Returns the parsed JSON object."""
+    if not config.GEMINI_API_KEY:
+        raise GeminiError("GEMINI_API_KEY is not set")
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": to_gemini_schema(schema),
+                             "temperature": temperature},
+    }
+    r = await _post_with_fallback(body, timeout)
+    data = r.json()
+    if (fb := data.get("promptFeedback", {})).get("blockReason"):
+        raise GeminiError(f"blocked: {fb['blockReason']}")
+    cands = data.get("candidates") or []
+    if not cands:
+        raise GeminiError("no answer returned")
+    finish = cands[0].get("finishReason")
+    if finish not in (None, "STOP"):
+        raise GeminiError(f"stopped: {finish}")
+    text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []) if not p.get("thought"))
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise GeminiError(f"not JSON: {text[:200]}") from e
+
+
+TRANSCRIBE_SYSTEM = """\
+You transcribe short voice notes from livestock farmers in rural India. They may speak Hindi, Bhojpuri,
+Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English, or mix languages.
+- transcript: exactly what was said, in the speaker's own script (Devanagari, Tamil, Kannada, ...).
+  Do not translate and do not add anything. Empty if nothing intelligible was said.
+- language_code: the main language spoken. Bhojpuri ("बा", "हमार", "रउआ") is "bho", not "hi".
+- clear: false if it is mostly noise, silence, cut off, or you are unsure of the words.
+"""
+
+TRANSCRIBE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "transcript": {"type": "string"},
+        "language_code": {"type": "string", "enum": ["hi", "bho", "mr", "kn", "ta", "te", "bn", "or", "en", "other"]},
+        "clear": {"type": "boolean"},
+    },
+    "required": ["transcript", "language_code", "clear"],
+}
+
+
+async def transcribe(audio_path: Path) -> dict[str, Any]:
+    return await generate_json(TRANSCRIBE_SYSTEM, [audio_part(audio_path), {"text": "Transcribe this voice note."}],
+                               TRANSCRIBE_SCHEMA, temperature=0.0)

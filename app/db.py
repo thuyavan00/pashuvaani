@@ -17,8 +17,8 @@ _conn: sqlite3.Connection | None = None
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS farmers (
     id INTEGER PRIMARY KEY,
-    channel_id TEXT UNIQUE NOT NULL,            -- e.g. "tg:123456789" (Telegram chat id)
-    phone TEXT,                                 -- filled when the farmer taps "share phone number"
+    channel_id TEXT UNIQUE NOT NULL,            -- e.g. "app:naveen"
+    phone TEXT,
     name TEXT,
     village TEXT,
     district TEXT,
@@ -88,13 +88,23 @@ CREATE TABLE IF NOT EXISTS conversations (
     photo_paths TEXT NOT NULL DEFAULT '[]',     -- JSON list
     updated_at REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS vet_hospitals (
+CREATE TABLE IF NOT EXISTS vet_hospitals (       -- one row per doctor / vet clinic
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    phone TEXT NOT NULL,
+    phone TEXT,
     district TEXT,
-    lat REAL NOT NULL,
-    lon REAL NOT NULL
+    lat REAL,
+    lon REAL
+);
+CREATE TABLE IF NOT EXISTS notes (              -- a farmer asks PashuVaani to tell the doctor something
+    id INTEGER PRIMARY KEY,
+    farmer_id INTEGER NOT NULL REFERENCES farmers(id),
+    case_id INTEGER REFERENCES cases(id),
+    vet_hospital_id INTEGER REFERENCES vet_hospitals(id),
+    text TEXT NOT NULL,                         -- in the farmer's language
+    text_en TEXT,
+    created_at REAL NOT NULL,
+    read_at REAL
 );
 CREATE TABLE IF NOT EXISTS outbreak_alerts (
     id INTEGER PRIMARY KEY,
@@ -120,7 +130,28 @@ def connect() -> sqlite3.Connection:
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.execute("PRAGMA foreign_keys=ON")
             _conn.executescript(SCHEMA)
+            _migrate(_conn)
         return _conn
+
+
+# Columns added after the first release. ALTER TABLE keeps existing databases working.
+MIGRATIONS = [
+    ("animals", "count", "INTEGER NOT NULL DEFAULT 1"),      # herd size for an unnamed group, 1 for a named animal
+    ("animals", "updated_at", "REAL"),
+    ("animals", "last_case_id", "INTEGER"),
+    ("cases", "vet_hospital_id", "INTEGER REFERENCES vet_hospitals(id)"),  # the doctor this case is sent to
+    ("vet_hospitals", "doctor_name", "TEXT"),
+    ("messages", "sender", "TEXT"),            # out messages: NULL = PashuVaani, 'doctor' = the doctor's own reply
+    ("messages", "tts_path", "TEXT"),          # doctor reply spoken in the farmer's language
+    ("messages", "read_at", "REAL"),           # doctor reply: when the farmer heard or opened it
+]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, col, decl in MIGRATIONS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
 def reset_for_tests(path) -> None:
@@ -185,23 +216,64 @@ def update_farmer(farmer_id: int, **fields: Any) -> None:
 
 
 def get_or_create_animal(farmer_id: int, species: str) -> int:
-    a = one("SELECT id FROM animals WHERE farmer_id=? AND species=? ORDER BY id LIMIT 1", (farmer_id, species))
+    """The farmer's unnamed group of this species (created with count 1 if new)."""
+    return upsert_animal(farmer_id, species)
+
+
+def apply_herd_update(farmer_id: int, species: str, name: str, update: str, count: int,
+                      case_id: int | None = None) -> int:
+    """What the farmer said about an animal or group:
+    update="set"    -> the farmer gave a number: the group now has `count` animals (named animal: 1)
+    update="remove" -> sold or died: the named animal / the whole unnamed group is gone (count 0, kept for history)
+    update="none"   -> only mentioned: create it if new, change nothing else."""
+    aid = upsert_animal(farmer_id, species, name, count if update == "set" else 0, case_id)
+    if update == "remove":
+        execute("UPDATE animals SET count=0, updated_at=? WHERE id=?", (now(), aid))
+    elif update == "set" and not name and count > 0:
+        execute("UPDATE animals SET count=? WHERE id=?", (count, aid))
+    elif name:  # a named animal mentioned again is back in the herd
+        execute("UPDATE animals SET count=1 WHERE id=? AND count=0", (aid,))
+    return aid
+
+
+def add_note(farmer_id: int, case_id: int | None, vet_hospital_id: int | None, text: str, text_en: str) -> int:
+    return execute("INSERT INTO notes(farmer_id, case_id, vet_hospital_id, text, text_en, created_at) VALUES(?,?,?,?,?,?)",
+                   (farmer_id, case_id, vet_hospital_id, text, text_en, now()))
+
+
+def upsert_animal(farmer_id: int, species: str, name: str = "", count: int = 0,
+                  case_id: int | None = None) -> int:
+    """Herd tracking. A named animal ("Gauri") is one row; unnamed animals of a species are one group
+    row whose count is the herd size the farmer last reported ("I have 5 goats")."""
+    name = (name or "").strip()
+    t = now()
+    if name:
+        a = one("SELECT * FROM animals WHERE farmer_id=? AND LOWER(name)=LOWER(?)", (farmer_id, name))
+        if a:
+            execute("UPDATE animals SET species=?, updated_at=?, last_case_id=COALESCE(?, last_case_id) WHERE id=?",
+                    (species if species not in ("other", "unknown") else a["species"], t, case_id, a["id"]))
+            return a["id"]
+        return execute("INSERT INTO animals(farmer_id, species, name, count, created_at, updated_at, last_case_id)"
+                       " VALUES(?,?,?,1,?,?,?)", (farmer_id, species, name, t, t, case_id))
+    a = one("SELECT * FROM animals WHERE farmer_id=? AND species=? AND (name IS NULL OR name='')"
+            " ORDER BY id LIMIT 1", (farmer_id, species))
     if a:
+        execute("UPDATE animals SET count=CASE WHEN ?>0 THEN ? ELSE count END, updated_at=?,"
+                " last_case_id=COALESCE(?, last_case_id) WHERE id=?", (count, count, t, case_id, a["id"]))
         return a["id"]
-    return execute(
-        "INSERT INTO animals(farmer_id, species, created_at) VALUES(?,?,?)", (farmer_id, species, now())
-    )
+    return execute("INSERT INTO animals(farmer_id, species, count, created_at, updated_at, last_case_id)"
+                   " VALUES(?,?,?,?,?,?)", (farmer_id, species, max(count, 1), t, t, case_id))
 
 
 # ---------- cases ----------
 
-def create_case(farmer: dict[str, Any]) -> int:
+def create_case(farmer: dict[str, Any], vet_hospital_id: int | None = None) -> int:
     t = now()
     return execute(
-        "INSERT INTO cases(farmer_id, status, lat, lon, village, district, language, created_at, updated_at)"
-        " VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO cases(farmer_id, status, lat, lon, village, district, language, vet_hospital_id,"
+        " created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         (farmer["id"], "gathering", farmer.get("lat"), farmer.get("lon"), farmer.get("village"),
-         farmer.get("district"), farmer.get("language"), t, t),
+         farmer.get("district"), farmer.get("language"), vet_hospital_id, t, t),
     )
 
 

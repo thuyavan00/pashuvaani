@@ -4,3 +4,6 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+# local data backups and editor/launch settings
+data.backup*/
+.claude/
