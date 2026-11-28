@@ -32,6 +32,18 @@ uv run uvicorn app.main:app --port 8000
 
 Needs `ffmpeg` on the PATH for noise reduction and voice-note encoding.
 
+### With Docker
+
+```bash
+cp .env.example .env            # add your keys
+docker compose up -d --build    # http://localhost:8000
+docker compose logs -f
+```
+
+- The image includes ffmpeg and runs as a non-root user. The database, voice notes and photos live in the `pashuvaani-data` volume (`/data`).
+- `/dev/*` endpoints are off by default in the container. Use `PASHUVAANI_DEV=1 docker compose up` to enable them locally.
+- Run a single replica: the Telegram poller and the follow-up scheduler run inside the app process. For webhook mode, set `TELEGRAM_MODE=webhook` and `PUBLIC_BASE_URL` and put an HTTPS reverse proxy in front.
+
 ## How a message flows
 
 ```

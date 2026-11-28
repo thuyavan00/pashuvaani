@@ -1,0 +1,18 @@
+services:
+  pashuvaani:
+    build: .
+    image: pashuvaani:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Set to 1 to enable /dev/simulate and /dev/run-followups (never on a public deployment)
+      PASHUVAANI_DEV: ${PASHUVAANI_DEV:-0}
+    ports:
+      - "8000:8000"
+    volumes:
+      - pashuvaani-data:/data   # SQLite database + voice notes + photos
+
+volumes:
+  pashuvaani-data:
