@@ -24,8 +24,10 @@ OPEN_STATUSES = ("gathering", "confirming", "advised", "escalated", "followup_se
 
 
 def _case_rows(where: list[str], params: list[Any], limit: int = 200) -> list[dict[str, Any]]:
-    sql = ("SELECT c.*, f.name AS farmer_name, f.phone AS farmer_phone, f.village AS farmer_village"
-           " FROM cases c JOIN farmers f ON f.id=c.farmer_id")
+    sql = ("SELECT c.*, f.name AS farmer_name, f.phone AS farmer_phone, f.village AS farmer_village,"
+           " a.name AS animal_name, h.doctor_name AS doctor_name, h.name AS hospital_name"
+           " FROM cases c JOIN farmers f ON f.id=c.farmer_id LEFT JOIN animals a ON a.id=c.animal_id"
+           " LEFT JOIN vet_hospitals h ON h.id=c.vet_hospital_id")
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += f" ORDER BY {URGENCY_ORDER} DESC, c.needs_human DESC, c.created_at DESC LIMIT {int(limit)}"
@@ -33,7 +35,8 @@ def _case_rows(where: list[str], params: list[Any], limit: int = 200) -> list[di
 
 
 def list_cases(urgency: str | None = None, days: int = 0, district: str | None = None,
-               open_only: bool = False, farmer_id: int | None = None) -> list[dict[str, Any]]:
+               open_only: bool = False, farmer_id: int | None = None,
+               vet_id: int | None = None) -> list[dict[str, Any]]:
     where: list[str] = []
     params: list[Any] = []
     if urgency and urgency != "any":
@@ -46,23 +49,75 @@ def list_cases(urgency: str | None = None, days: int = 0, district: str | None =
         where.append(f"c.status IN ({','.join('?' * len(OPEN_STATUSES))})"); params += OPEN_STATUSES
     if farmer_id:
         where.append("c.farmer_id=?"); params.append(farmer_id)
+    else:
+        where.append("c.status!='info'")   # plain chats (herd updates, notes) are not cases for the doctor
+    if vet_id:
+        where.append("c.vet_hospital_id=?"); params.append(vet_id)
     return _case_rows(where, params)
 
 
 @router.get("/cases")
 def api_cases(urgency: str | None = None, days: int = 0, district: str | None = None,
-              open_only: bool = False, farmer_id: int | None = None):
-    return list_cases(urgency, days, district, open_only, farmer_id)
+              open_only: bool = False, farmer_id: int | None = None, vet_id: int | None = None):
+    return list_cases(urgency, days, district, open_only, farmer_id, vet_id)
+
+
+@router.get("/doctors")
+def api_doctors():
+    """One doctor per government vet hospital (demo). Each sees only the cases sent to their hospital."""
+    return db.query(
+        "SELECT h.*, COUNT(c.id) AS case_count,"
+        f" SUM(CASE WHEN c.status IN ({','.join('?' * len(OPEN_STATUSES))}) THEN 1 ELSE 0 END) AS open_count,"
+        " SUM(CASE WHEN c.urgency='red' AND c.status!='closed' AND c.status!='resolved' THEN 1 ELSE 0 END) AS red_count"
+        " FROM vet_hospitals h LEFT JOIN cases c ON c.vet_hospital_id=h.id GROUP BY h.id ORDER BY h.district, h.id",
+        OPEN_STATUSES)
+
+
+@router.get("/doctors/{vet_id}")
+def api_doctor(vet_id: int):
+    h = db.one("SELECT * FROM vet_hospitals WHERE id=?", (vet_id,))
+    if not h:
+        raise HTTPException(404)
+    h["stats"] = api_stats(vet_id)
+    return h
 
 
 @router.get("/cases/{case_id}")
-def api_case(case_id: int):
+async def api_case(case_id: int):
     rows = _case_rows(["c.id=?"], [case_id], 1)
     if not rows:
         raise HTTPException(404)
     c = rows[0]
     c["messages"] = _messages("case_id=?", (case_id,))
+    await _fill_english(c["messages"])
+    c["notes"] = db.query("SELECT * FROM notes WHERE case_id=? ORDER BY created_at", (case_id,))
     return c
+
+
+@router.get("/cases/{case_id}/state")
+def api_case_state(case_id: int):
+    """Cheap check for the doctor's open case: which messages exist and which the farmer has seen."""
+    return {"messages": [[m["id"], m["read_at"]] for m in
+                         db.query("SELECT id, read_at FROM messages WHERE case_id=? ORDER BY id", (case_id,))]}
+
+
+@router.get("/notes")
+def api_notes(vet_id: int | None = None, unread_only: bool = False):
+    """Notes farmers asked PashuVaani to pass to the doctor."""
+    where, params = ["1=1"], []
+    if vet_id:
+        where.append("(n.vet_hospital_id=? OR n.vet_hospital_id IS NULL)"); params.append(vet_id)
+    if unread_only:
+        where.append("n.read_at IS NULL")
+    return db.query("SELECT n.*, f.name AS farmer_name FROM notes n JOIN farmers f ON f.id=n.farmer_id"
+                    f" WHERE {' AND '.join(where)} ORDER BY n.read_at IS NOT NULL, n.created_at DESC LIMIT 100",
+                    tuple(params))
+
+
+@router.post("/notes/{note_id}/read")
+def api_note_read(note_id: int):
+    db.execute("UPDATE notes SET read_at=? WHERE id=? AND read_at IS NULL", (db.now(), note_id))
+    return {"ok": True}
 
 
 class CaseUpdate(BaseModel):
@@ -72,13 +127,31 @@ class CaseUpdate(BaseModel):
 
 
 @router.patch("/cases/{case_id}")
-def api_update_case(case_id: int, body: CaseUpdate):
+async def api_update_case(case_id: int, body: CaseUpdate):
     fields = {k: (int(v) if isinstance(v, bool) else v) for k, v in body.model_dump().items() if v is not None}
     if fields.get("urgency") and fields["urgency"] not in ("green", "yellow", "red"):
         raise HTTPException(400, "bad urgency")
     if fields:
         db.update_case(case_id, **fields)
-    return api_case(case_id)
+    return await api_case(case_id)
+
+
+async def _fill_english(msgs: list[dict[str, Any]]) -> None:
+    """The doctor reads the conversation in English. Messages saved without English (PashuVaani's replies,
+    a voice note whose turn failed) are translated once, in one request, and stored."""
+    todo = [m for m in msgs if (m.get("transcript") or "").strip() and not (m.get("translation_en") or "").strip()
+            and m.get("kind") != "location" and languages.normalize(m.get("language")) != "en"]
+    if not todo:
+        return
+    try:
+        english = await agent.translate_to_english([m["transcript"] for m in todo])
+    except agent.AgentError as e:
+        log.warning("could not translate the conversation to English now: %s", e)
+        return
+    for m, en in zip(todo, english):
+        if en.strip():
+            m["translation_en"] = en.strip()
+            db.execute("UPDATE messages SET translation_en=? WHERE id=?", (en.strip(), m["id"]))
 
 
 def _messages(where: str, params: tuple) -> list[dict[str, Any]]:
@@ -86,6 +159,7 @@ def _messages(where: str, params: tuple) -> list[dict[str, Any]]:
     for m in rows:
         p = m.pop("media_path", None)
         m["media_url"] = _media_url(p)
+        m["tts_url"] = _media_url(m.pop("tts_path", None))
     return rows
 
 
@@ -102,7 +176,9 @@ def _media_url(path: str | None) -> str | None:
 @router.get("/farmers")
 def api_farmers(q: str = ""):
     rows = db.query(
-        "SELECT f.*, COUNT(c.id) AS case_count, MAX(c.created_at) AS last_case_at FROM farmers f"
+        "SELECT f.*, COUNT(c.id) AS case_count, MAX(c.created_at) AS last_case_at,"
+        " (SELECT COALESCE(SUM(a.count), 0) FROM animals a WHERE a.farmer_id=f.id AND a.count>0) AS animal_count,"
+        " (SELECT COUNT(*) FROM messages m WHERE m.farmer_id=f.id AND m.direction='in') AS sent_count FROM farmers f"
         " LEFT JOIN cases c ON c.farmer_id=f.id GROUP BY f.id ORDER BY last_case_at DESC")
     if q:
         ql = q.lower()
@@ -117,10 +193,69 @@ def api_farmer(farmer_id: int):
     if not f:
         raise HTTPException(404)
     f["language_name"] = languages.LANGUAGES.get(f.get("language") or "", ("", ""))[0]
-    f["animals"] = db.query("SELECT * FROM animals WHERE farmer_id=?", (farmer_id,))
+    f["animals"] = db.query(
+        "SELECT a.*, c.urgency AS last_urgency, c.status AS last_status, c.condition_en AS last_condition,"
+        " c.created_at AS last_case_at FROM animals a LEFT JOIN cases c ON c.id=a.last_case_id"
+        " WHERE a.farmer_id=? AND a.count>0 ORDER BY a.species, a.name IS NULL, a.name", (farmer_id,))
+    f["notes"] = db.query("SELECT * FROM notes WHERE farmer_id=? ORDER BY created_at DESC", (farmer_id,))
+    f["labels"] = languages.button_labels(f.get("language") or "en")
+    conv = db.get_conversation(f["channel_id"])
+    f["active_case_id"] = conv["case_id"] if conv else None   # the conversation still going on, if any
+    f["stage"] = conv["stage"] if conv else None
     f["cases"] = list_cases(farmer_id=farmer_id)
     f["messages"] = _messages("farmer_id=?", (farmer_id,))
     return f
+
+
+@router.get("/status")
+def api_status():
+    """What is connected, so the app can tell the tester instead of failing silently."""
+    import os
+    return {"ai": bool(config.GEMINI_API_KEY or os.getenv("ANTHROPIC_API_KEY")),
+            "ai_provider": "gemini" if config.GEMINI_API_KEY else ("claude" if os.getenv("ANTHROPIC_API_KEY") else None),
+            "server_stt": bool(config.SARVAM_API_KEY or config.GEMINI_API_KEY or config.WHISPER_URL
+                               or (config.BHASHINI_URL and config.BHASHINI_KEY)),
+            "server_tts": bool(config.SARVAM_API_KEY)}
+
+
+_notice_audio: dict[str, str | None] = {}
+
+
+@router.get("/farmers/{farmer_id}/notifications")
+async def api_farmer_notifications(farmer_id: int):
+    """Doctor replies the farmer has not heard yet, with one short spoken line in their language
+    ("You have a new reply from the doctor"). The spoken line is made once per language and reused."""
+    f = db.one("SELECT * FROM farmers WHERE id=?", (farmer_id,))
+    if not f:
+        raise HTTPException(404)
+    unread = _messages("farmer_id=? AND sender='doctor' AND read_at IS NULL", (farmer_id,))
+    if not unread:
+        return {"unread": [], "phrase": None, "phrase_audio_url": None}
+    lang = languages.normalize(f.get("language") or unread[-1].get("language"))
+    if lang not in _notice_audio:
+        ogg = await speech.synthesize(languages.phrase("doctor_replied", lang), lang)
+        _notice_audio[lang] = _media_url(str(ogg)) if ogg else None
+    return {"unread": unread, "language": lang, "phrase": languages.phrase("doctor_replied", lang),
+            "phrase_audio_url": _notice_audio[lang]}
+
+
+@router.post("/farmers/{farmer_id}/notifications/seen")
+def api_farmer_notifications_seen(farmer_id: int, case_id: int | None = None):
+    sql = "UPDATE messages SET read_at=? WHERE farmer_id=? AND sender='doctor' AND read_at IS NULL"
+    params: tuple = (db.now(), farmer_id)
+    if case_id:
+        sql += " AND case_id=?"; params += (case_id,)
+    db.execute(sql, params)
+    return {"ok": True}
+
+
+@router.get("/languages")
+def api_languages():
+    """Languages a farmer can speak in the app: code, English name, BCP-47 tag for speech recognition."""
+    native = {"hi": "हिन्दी", "bho": "भोजपुरी", "mr": "मराठी", "kn": "ಕನ್ನಡ", "ta": "தமிழ்", "te": "తెలుగు",
+              "bn": "বাংলা", "or": "ଓଡ଼ିଆ", "en": "English"}
+    return [{"code": k, "name": n, "native": native.get(k, n), "bcp47": tag}
+            for k, (n, tag) in languages.LANGUAGES.items()]
 
 
 @router.get("/map")
@@ -140,15 +275,17 @@ def api_alerts():
 
 
 @router.get("/stats")
-def api_stats():
+def api_stats(vet_id: int | None = None):
     week = db.now() - 7 * 86400
+    scope, sp = ("AND vet_hospital_id=?", (vet_id,)) if vet_id else ("", ())
     by = {r["urgency"]: r["n"] for r in db.query(
-        "SELECT urgency, COUNT(*) AS n FROM cases WHERE created_at>=? GROUP BY urgency", (week,))}
+        f"SELECT urgency, COUNT(*) AS n FROM cases WHERE created_at>=? {scope} GROUP BY urgency", (week, *sp))}
     return {
         "week": {"red": by.get("red", 0), "yellow": by.get("yellow", 0), "green": by.get("green", 0)},
-        "open": db.one(f"SELECT COUNT(*) AS n FROM cases WHERE status IN ({','.join('?' * len(OPEN_STATUSES))})",
-                       OPEN_STATUSES)["n"],
-        "needs_human": db.one("SELECT COUNT(*) AS n FROM cases WHERE needs_human=1 AND status!='closed'")["n"],
+        "open": db.one(f"SELECT COUNT(*) AS n FROM cases WHERE status IN ({','.join('?' * len(OPEN_STATUSES))})"
+                       f" {scope}", (*OPEN_STATUSES, *sp))["n"],
+        "needs_human": db.one(f"SELECT COUNT(*) AS n FROM cases WHERE needs_human=1 AND status!='closed' {scope}",
+                              sp)["n"],
         "farmers": db.one("SELECT COUNT(*) AS n FROM farmers")["n"],
         "alerts": len(api_alerts()),
     }
@@ -230,7 +367,8 @@ async def execute_command(text: str, screen: dict[str, Any]) -> dict[str, Any]:
             result |= {"view": {"name": "farmer", "farmer_id": farmer["id"]},
                        "speech": f"{ack or 'Showing ' + farmer['name'] + '.'} {n} cases."}
     elif cmd.intent == "list_cases":
-        rows = list_cases(cmd.urgency, cmd.period_days, cmd.district or None, cmd.only_open)
+        rows = list_cases(cmd.urgency, cmd.period_days, cmd.district or None, cmd.only_open,
+                          vet_id=screen.get("vet_id"))
         result |= {"view": {"name": "cases", "filters": {"urgency": cmd.urgency, "days": cmd.period_days,
                                                          "district": cmd.district, "open_only": cmd.only_open}},
                    "speech": f"{ack or 'Showing cases.'} {len(rows)} found."}

@@ -1,55 +1,36 @@
-"""PashuVaani server: Telegram bot (polling or webhook), follow-up scheduler, web app and API."""
+"""PashuVaani server: the app (farmers talk to it by voice), the 2-day check-in scheduler, and the API."""
 
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, conversation, db, seed
-from .channel import InboundMessage, RecordingChannel, TelegramChannel, normalize_update
-from .webapi import media_router, router as api_router
+from . import agent, config, conversation, db, seed, speech
+from .channel import AppChannel, InboundMessage
+from .webapi import _messages, media_router, router as api_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("pashuvaani")
 
-telegram = TelegramChannel()
 WEB_DIR = config.BASE_DIR / "web"
-
-
-async def handle_update(update: dict) -> None:
-    msg = normalize_update(update)
-    if msg:
-        await conversation.handle(msg, telegram)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.connect()
     if seed.seed():
-        log.info("seeded demo data")
-    tasks = []
-    if telegram.enabled:
-        if config.TELEGRAM_MODE == "webhook":
-            if not config.PUBLIC_BASE_URL:
-                raise RuntimeError("TELEGRAM_MODE=webhook needs PUBLIC_BASE_URL")
-            await telegram.set_webhook()
-            log.info("Telegram webhook set to %s/telegram/webhook", config.PUBLIC_BASE_URL)
-        else:
-            tasks.append(asyncio.create_task(telegram.poll_forever(handle_update)))
-        tasks.append(asyncio.create_task(conversation.followup_loop(telegram)))
-    else:
-        log.warning("TELEGRAM_BOT_TOKEN not set: bot disabled (web app and /dev/simulate still work)")
+        log.info("created the farmers and the doctor")
+    # Check-ins ("how is your animal now?") are saved to the farmer's log; the app shows and plays them.
+    task = asyncio.create_task(conversation.followup_loop(AppChannel()))
     yield
-    for t in tasks:
-        t.cancel()
+    task.cancel()
 
 
 app = FastAPI(title="PashuVaani", lifespan=lifespan)
@@ -57,72 +38,121 @@ app.include_router(api_router)
 app.include_router(media_router)
 
 
-@app.post("/telegram/webhook")
-async def telegram_webhook(request: Request,
-                           x_telegram_bot_api_secret_token: str | None = Header(default=None)):
-    if config.TELEGRAM_WEBHOOK_SECRET and not hmac.compare_digest(
-            x_telegram_bot_api_secret_token or "", config.TELEGRAM_WEBHOOK_SECRET):
-        raise HTTPException(403)
-    update = await request.json()
-    # Reply 200 immediately; STT + LLM + TTS take several seconds and Telegram would retry.
-    asyncio.create_task(handle_update(update))
+@app.get("/healthz")
+def healthz():
     return {"ok": True}
 
 
-@app.get("/healthz")
-def healthz():
-    return {"ok": True, "telegram": telegram.enabled, "mode": config.TELEGRAM_MODE}
+# ---------------------------------------------------------------- farmers talk to the app
+
+async def _save(up: UploadFile, sub: str) -> Path:
+    p = config.MEDIA_DIR / sub / f"{uuid.uuid4().hex}{Path(up.filename or '').suffix or '.bin'}"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(await up.read())
+    return p
 
 
-# ---------------------------------------------------------------- dev simulator
-
-sim_channel = RecordingChannel()
-
-
-@app.post("/dev/simulate")
-async def simulate(chat: str = Form("demo"), text: str = Form(""), name: str = Form("Demo Farmer"),
-                   lat: float | None = Form(None), lon: float | None = Form(None),
-                   audio: UploadFile | None = File(None), photo: UploadFile | None = File(None)):
-    """Talk to the agent without Telegram: send text (as if transcribed), a voice file, a photo or a location.
-    Returns what PashuVaani would have sent back."""
-    if not config.DEV_MODE:
+@app.post("/api/farmers/{farmer_id}/talk")
+async def farmer_talk(farmer_id: int, text: str = Form(""), transcript: str = Form(""),
+                      lat: float | None = Form(None), lon: float | None = Form(None),
+                      audio: UploadFile | None = File(None), photo: UploadFile | None = File(None)):
+    """A voice note (or typed text, a photo, or the farmer's location) goes through the triage flow:
+    follow-up questions, a read-back, then advice. Everything is saved in the farmer's message log.
+    `transcript` is what the phone's own speech recognition heard; it is used if server STT is unavailable."""
+    farmer = db.one("SELECT * FROM farmers WHERE id=?", (farmer_id,))
+    if not farmer:
         raise HTTPException(404)
-    cid = f"sim:{chat}"
-    sim_channel.sent.clear()
+    cid = farmer["channel_id"]
+    ch = AppChannel()
+    before = db.one("SELECT COALESCE(MAX(id), 0) AS n FROM messages WHERE farmer_id=?", (farmer_id,))["n"]
+    base = dict(channel_id=cid, sender_name=farmer.get("name"))
+    new_id = lambda: f"app:{uuid.uuid4().hex}"  # noqa: E731
 
-    async def save(up: UploadFile, sub: str) -> Path:
-        p = config.MEDIA_DIR / sub / f"{uuid.uuid4().hex}{Path(up.filename or '').suffix or '.bin'}"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(await up.read())
-        return p
-
-    base = dict(channel_id=cid, sender_name=name)
     msgs: list[InboundMessage] = []
     if lat is not None and lon is not None:
-        msgs.append(InboundMessage(ext_id=f"{cid}:{uuid.uuid4().hex}", kind="location", lat=lat, lon=lon, **base))
+        msgs.append(InboundMessage(ext_id=new_id(), kind="location", lat=lat, lon=lon, **base))
     if photo is not None:
-        msgs.append(InboundMessage(ext_id=f"{cid}:{uuid.uuid4().hex}", kind="image",
-                                   media_path=await save(photo, "photos"), **base))
-    if audio is not None:
-        msgs.append(InboundMessage(ext_id=f"{cid}:{uuid.uuid4().hex}", kind="audio",
-                                   media_path=await save(audio, "voice"), **base))
-    elif text:
-        msgs.append(InboundMessage(ext_id=f"{cid}:{uuid.uuid4().hex}", kind="text", text=text, **base))
+        msgs.append(InboundMessage(ext_id=new_id(), kind="image", media_path=await _save(photo, "photos"),
+                                   text=text.strip() or None, **base))
+    elif audio is not None:
+        msgs.append(InboundMessage(ext_id=new_id(), kind="audio", media_path=await _save(audio, "voice"),
+                                   text=transcript.strip() or None, **base))
+    elif text.strip():
+        msgs.append(InboundMessage(ext_id=new_id(), kind="text", text=text.strip(), **base))
+    if not msgs:
+        raise HTTPException(400, "send a voice note, text, photo or location")
     for m in msgs:
-        await conversation.handle(m, sim_channel)
-    conv = db.get_conversation(cid)
-    return {"sent": list(sim_channel.sent), "conversation": conv}
+        await conversation.handle(m, ch)
+    return {"new_messages": _messages("farmer_id=? AND id>?", (farmer_id, before)),
+            "conversation": db.get_conversation(cid)}
+
+
+@app.post("/api/cases/{case_id}/reply")
+async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | None = File(None)):
+    """The doctor answers the farmer on a case, by voice note or text. The farmer sees it in their chat
+    from "Dr. ...": the doctor's own voice, plus the words in the farmer's language, also spoken."""
+    case = db.get_case(case_id)
+    if not case:
+        raise HTTPException(404)
+    farmer = db.one("SELECT * FROM farmers WHERE id=?", (case["farmer_id"],))
+    media_path = None
+    said = text.strip()
+    if audio is not None:
+        media_path = await _save(audio, "doctor")
+        if not said:   # the doctor usually checks the words in the box first; only transcribe when no text came
+            try:
+                tr = await speech.transcribe(media_path)
+                said = tr.text.strip()
+            except speech.STTError as e:
+                log.warning("could not transcribe the doctor's voice note: %s", e)
+    if not said and media_path is None:
+        raise HTTPException(400, "send a voice note or text")
+
+    farmer_lang = farmer.get("language") or case.get("language") or "hi"
+    for_farmer, said_en, tts = said, said, None
+    if said:
+        try:
+            out = await agent.doctor_reply_for_farmer(said, farmer_lang)
+            for_farmer, said_en = out.text_for_farmer.strip() or said, out.text_en.strip() or said
+        except agent.AgentError as e:
+            log.warning("could not translate the doctor's reply, sending it as said: %s", e)
+        tts = await speech.synthesize(for_farmer, farmer_lang)
+    mid = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="out", sender="doctor",
+                         kind="audio" if media_path else "text", media_path=str(media_path) if media_path else None,
+                         tts_path=str(tts) if tts else None, transcript=for_farmer or None,
+                         translation_en=said_en or None, language=farmer_lang)
+    db.update_case(case_id, needs_human=0)   # the doctor has been in touch
+    # let the farmer answer right away in that conversation, unless they are busy in another one
+    conv = db.get_conversation(farmer["channel_id"])
+    if conv and conv.get("case_id") == case_id:   # the farmer is mid-conversation on this case: tell PashuVaani
+        conv["history"].append({"role": "doctor", "text": said_en or for_farmer or "(voice note)"})
+        db.save_conversation(conv)
+    elif not conv:
+        db.save_conversation({"channel_id": farmer["channel_id"], "case_id": case_id, "stage": "followup",
+                              "followups_asked": 0, "confirm_attempts": 0, "photo_paths": [],
+                              "history": [{"role": "doctor", "text": said_en or for_farmer or "(voice note)"}]})
+    return {"message": _messages("id=?", (mid,))[0]}
+
+
+@app.post("/api/farmers/{farmer_id}/new-conversation")
+def new_conversation(farmer_id: int):
+    """The farmer taps "New conversation": the next message starts a fresh case. The unfinished case
+    stays visible to the doctor with whatever was said so far."""
+    farmer = db.one("SELECT * FROM farmers WHERE id=?", (farmer_id,))
+    if not farmer:
+        raise HTTPException(404)
+    db.clear_conversation(farmer["channel_id"])
+    return {"ok": True}
 
 
 @app.post("/dev/run-followups")
 async def run_followups():
+    """Dev only: send every pending 2-day check-in now."""
     if not config.DEV_MODE:
         raise HTTPException(404)
-    sim_channel.sent.clear()
-    db.execute("UPDATE cases SET followup_due=? WHERE followup_sent_at IS NULL AND followup_due IS NOT NULL"
-               " AND farmer_id IN (SELECT id FROM farmers WHERE channel_id LIKE 'sim:%')", (db.now() - 1,))
-    n = await conversation.send_due_followups(sim_channel, prefix="sim:")
-    return {"sent_count": n, "sent": list(sim_channel.sent)}
+    db.execute("UPDATE cases SET followup_due=? WHERE followup_sent_at IS NULL AND followup_due IS NOT NULL",
+               (db.now() - 1,))
+    return {"sent_count": await conversation.send_due_followups(AppChannel())}
 
 
 # ---------------------------------------------------------------- web app

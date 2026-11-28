@@ -1,4 +1,4 @@
-"""ffmpeg helpers: noise reduction before speech-to-text, and WhatsApp voice-note encoding."""
+"""ffmpeg helpers: noise reduction before speech-to-text, and voice-reply encoding (OGG/Opus)."""
 
 from __future__ import annotations
 
@@ -25,15 +25,16 @@ async def _run(*args: str) -> bytes:
 
 
 async def duration_seconds(path: Path) -> float:
-    out = await _run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path))
+    """0.0 when unknown: browser recordings often have no duration header, or ffprobe is missing."""
     try:
+        out = await _run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path))
         return float(json.loads(out)["format"]["duration"])
-    except (KeyError, ValueError, TypeError):
+    except (RuntimeError, OSError, KeyError, ValueError, TypeError):
         return 0.0
 
 
 async def denoise_to_wav(src: Path) -> Path:
-    """Decode any input (WhatsApp sends OGG/Opus) into denoised 16 kHz mono WAV for STT."""
+    """Decode any input (browsers record WebM/Opus or MP4) into denoised 16 kHz mono WAV for STT."""
     dst = src.with_suffix(".clean.wav")
     await _run("ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-af", DENOISE_FILTER,
                "-ac", "1", "-ar", "16000", str(dst))
@@ -41,7 +42,7 @@ async def denoise_to_wav(src: Path) -> Path:
 
 
 async def to_whatsapp_voice(src: Path) -> Path:
-    """WhatsApp renders a voice note (with waveform) only for OGG/Opus mono."""
+    """Voice replies are OGG/Opus mono: small files that play in the app."""
     dst = src.with_suffix(".ogg")
     await _run("ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:a", "libopus", "-b:a", "24k",
                "-ac", "1", "-ar", "16000", "-application", "voip", str(dst))

@@ -17,20 +17,34 @@ from typing import Any, Literal
 import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
-from . import config, glossary, languages
+from . import config, gemini, glossary, languages
 
 log = logging.getLogger(__name__)
 
-Action = Literal["ask_followup", "confirm_facts", "give_advice", "escalate_to_human", "followup_update"]
+Action = Literal["ask_followup", "confirm_facts", "give_advice", "escalate_to_human", "followup_update", "just_reply"]
 LangKey = Literal["hi", "bho", "mr", "kn", "ta", "te", "bn", "or", "en"]
+
+
+Species = Literal["cow", "buffalo", "goat", "sheep", "pig", "poultry", "other", "unknown"]
+
+
+class HerdMention(BaseModel):
+    """One animal or group the farmer mentioned, so the farmer's herd can be tracked by name or by count."""
+    species: Species
+    name: str                   # the animal's own name ("Gauri", "Lali"), "" if not named
+    count: int = Field(ge=0)    # unnamed group: how many of this species the farmer owns now, 0 if not said
+    update: Literal["none", "set", "remove"] = "none"   # set = new total given; remove = sold/died
+    is_patient: bool            # this is the sick animal the conversation is about
 
 
 class TriageTurn(BaseModel):
     language: LangKey
     understood: bool
+    heard_text: str = ""      # voice note attached: exactly what the farmer said, in their own script
     transcript_en: str
-    animal: Literal["cow", "buffalo", "goat", "sheep", "pig", "poultry", "other", "unknown"]
+    animal: Species
     animals_affected: int = Field(ge=0)
+    herd: list[HerdMention] = Field(default_factory=list)
     symptoms_en: list[str]
     duration_days: int = Field(ge=0)
     photo_quality: Literal["none", "clear", "blurry", "not_relevant"]
@@ -46,16 +60,23 @@ class TriageTurn(BaseModel):
     reportable_disease: Literal["none", "fmd", "lumpy_skin", "bird_flu", "ppr", "anthrax"]
     followup_outcome: Literal["improved", "same", "worse", "not_applicable"]
     summary_text: str
+    note_for_doctor: str = ""      # the farmer asked to tell the doctor something: the note, in their language
+    note_for_doctor_en: str = ""   # the same note in English
 
 
 def _schema() -> dict[str, Any]:
     """Strict JSON schema for structured outputs (every field required, no extras)."""
-    s = TriageTurn.model_json_schema()
-    props = s["properties"]
-    for p in props.values():
-        p.pop("title", None)
-        p.pop("minimum", None)  # numeric bounds are validated by pydantic after parsing
-    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    def strict(model: type[BaseModel]) -> dict[str, Any]:
+        props = model.model_json_schema()["properties"]
+        for p in props.values():
+            p.pop("title", None)
+            p.pop("minimum", None)  # numeric bounds are validated by pydantic after parsing
+            p.pop("default", None)
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+    schema = strict(TriageTurn)
+    schema["properties"]["herd"] = {"type": "array", "items": strict(HerdMention)}  # inline, no $ref
+    return schema
 
 
 SCHEMA = _schema()
@@ -123,6 +144,21 @@ languages). Pick exactly one action from allowed_actions.
 - followup_update: the farmer is answering the two-day check-in ("How is your animal now?"). Set
   followup_outcome. If improved, encourage them briefly. If the same or worse, give updated urgency
   (usually yellow or red) and first_aid, and tell them to see a vet.
+- just_reply (only when allowed): the message is not about a sick animal, for example the farmer is
+  telling you about their herd ("I bought 2 goats", "one goat died"), asking you to pass a note to the
+  doctor, or just greeting you. Do what they ask (see "You are also the farmer's assistant") and reply
+  briefly to confirm what you did. Do not invent a health problem.
+
+# You are also the farmer's assistant, not only a triage line
+Whatever the action, also do these when the farmer asks, and say in reply_text that you did them:
+- Herd: keep their list of animals up to date with the herd field (see "The farmer's herd").
+- Notes for the doctor: when the farmer asks you to tell, inform or send something to the doctor
+  ("tell the doctor Gauri is giving milk again", "doctor ko bolo..."), put the note in their own words in
+  note_for_doctor and in English in note_for_doctor_en. The doctor reads it on their dashboard. Otherwise
+  leave both "".
+- Answering the doctor: when the latest message in the conversation is from "doctor", the farmer is
+  answering the vet. Use just_reply, say you will pass it on, and put their answer in note_for_doctor
+  (and note_for_doctor_en), unless it is a new emergency, which you triage as usual.
 
 # Language
 - language is the farmer's main language. With mixed speech such as Hinglish, choose the main language
@@ -133,7 +169,22 @@ languages). Pick exactly one action from allowed_actions.
 - transcript_en, symptoms_en, condition_en, facts_readback_en and photo_findings_en are in English for
   the vets' web app.
 
+# The farmer's herd
+Fill herd with every animal or group the farmer mentions in this message, so their herd can be tracked:
+- A named animal ("my cow Gauri", "Lali is not eating"): species, name as the farmer says it (in its
+  own script or romanised, as heard), count 1.
+- Unnamed animals with a number they own ("I have 5 goats", "hamare paas 3 bhains hai"): species, name "",
+  count = how many they own now, update "set". Do not use the number of sick animals as the herd size.
+- Changes: "I bought 2 more goats" -> add to the count in known_herd and give the new total, update "set".
+  "One goat died / was sold" -> the new total, update "set" (0 left: update "remove"). A named animal that
+  died or was sold: update "remove".
+- update "none" when an animal is only mentioned and no number or change is given.
+- Set is_patient = true for the sick animal this conversation is about (at most one entry).
+- Leave herd empty if no animal is named or counted.
+
 # Other fields
+- heard_text: when the farmer's voice note is attached as audio, write exactly what they said, in their
+  own language and script (do not translate). Otherwise "".
 - understood = false only if the message is unclear: noise, cut off, unrelated, or so garbled you cannot
   tell what the farmer means. Then the backend asks them to speak again.
 - animals_affected and duration_days: 0 means unknown.
@@ -157,6 +208,10 @@ def client() -> anthropic.AsyncAnthropic:
 
 class AgentError(Exception):
     pass
+
+
+class AgentBusy(AgentError):
+    """The AI service's request limit was reached (free tier). Ask the farmer to try again shortly."""
 
 
 def _image_block(path: Path) -> dict[str, Any] | None:
@@ -196,7 +251,33 @@ def build_user_content(ctx: dict[str, Any], new_message: str, photos: list[Path]
     return blocks
 
 
-async def run_turn(ctx: dict[str, Any], new_message: str, photos: list[Path]) -> TriageTurn:
+def _gemini_parts(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    parts = []
+    for b in blocks:
+        if b["type"] == "image":
+            parts.append({"inlineData": {"mimeType": b["source"]["media_type"], "data": b["source"]["data"]}})
+        elif b["type"] == "text":
+            parts.append({"text": b["text"]})
+    return parts
+
+
+async def run_turn(ctx: dict[str, Any], new_message: str, photos: list[Path],
+                   audio: Path | None = None) -> TriageTurn:
+    """One triage turn. Uses Gemini when GEMINI_API_KEY is set, otherwise Claude.
+    With Gemini, a voice note can be attached as `audio`: it listens and answers in the same request."""
+    if gemini.enabled():
+        parts = _gemini_parts(build_user_content(ctx, new_message, photos))
+        if audio is not None:
+            parts.insert(0, gemini.audio_part(audio))
+        try:
+            data = await gemini.generate_json(SYSTEM_PROMPT, parts, SCHEMA)
+            return TriageTurn.model_validate(data)
+        except gemini.GeminiBusy as e:
+            raise AgentBusy(str(e)) from e
+        except gemini.GeminiError as e:
+            raise AgentError(f"gemini: {e}") from e
+        except ValidationError as e:
+            raise AgentError(f"invalid structured output: {e}") from e
     try:
         resp = await client().beta.messages.create(
             model=config.CLAUDE_MODEL,
@@ -255,11 +336,11 @@ def _cmd_schema() -> dict[str, Any]:
 CMD_SCHEMA = _cmd_schema()
 
 CMD_SYSTEM = """\
-You turn spoken commands from the PashuVaani web app into a structured intent. Users are village animal
-health workers (Pashu Sakhis), government vets and district officials. They may speak any Indian language
+You turn spoken commands from the PashuVaani web app into a structured intent. Users are vets (doctors)
+and district officials. They may speak any Indian language
 or mix languages.
 Intents:
-- show_farmer: open a farmer's profile ("show Lakshmi's cases", "Lakshmi ka record dikhao").
+- show_farmer: open a farmer's profile ("show Naveen's cases", "Naveen ka record dikhao").
 - list_cases: list cases with filters ("show red cases this week", "open yellow cases in Nashik").
 - play_last_voice_note: play the latest voice note of the farmer or case on screen, or of the named farmer.
 - open_case: open a case by number.
@@ -267,7 +348,7 @@ Intents:
 - show_map / show_alerts: the district dashboard map or outbreak alerts.
 - help: the user asks what they can say.
 period_days: "today" = 1, "this week" = 7, "this month" = 30, none given = 0. urgency "any" if not given.
-farmer_name: write it in Latin script (e.g. "ಲಕ್ಷ್ಮಿ" -> "Lakshmi"); "the farmer" / "this farmer" means the one on
+farmer_name: write it in Latin script (e.g. "நவீன்" -> "Naveen"); "the farmer" / "this farmer" means the one on
 screen, so leave farmer_name "".
 only_open true for "open"/"pending"/"waiting" cases. Use "" or 0 for missing fields.
 spoken_ack: a short phrase in the user's language saying what you are showing, e.g. "Showing red cases from
@@ -276,6 +357,12 @@ this week." The app adds the result count.
 
 
 async def parse_command(text: str, screen: dict[str, Any]) -> WebCommand:
+    user = f"<screen>{json.dumps(screen, ensure_ascii=False)}</screen>\n<command>{text}</command>"
+    if gemini.enabled():
+        try:
+            return WebCommand.model_validate(await gemini.generate_json(CMD_SYSTEM, [{"text": user}], CMD_SCHEMA))
+        except (gemini.GeminiError, ValidationError) as e:
+            raise AgentError(f"gemini: {e}") from e
     resp = await client().beta.messages.create(
         model=config.CLAUDE_MODEL,
         max_tokens=4000,
@@ -294,3 +381,89 @@ async def parse_command(text: str, screen: dict[str, Any]) -> WebCommand:
 
 def language_name(key: str) -> str:
     return languages.LANGUAGES.get(key, ("Hindi", ""))[0]
+
+
+# ---------------- the doctor's reply, put into the farmer's language ----------------
+
+class DoctorReply(BaseModel):
+    doctor_language: LangKey
+    text_for_farmer: str   # in the farmer's language and script, simple spoken words
+    text_en: str           # what the doctor said, in English
+
+
+DOCTOR_REPLY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "doctor_language": {"type": "string", "enum": list(LangKey.__args__)},  # type: ignore[attr-defined]
+        "text_for_farmer": {"type": "string"},
+        "text_en": {"type": "string"},
+    },
+    "required": ["doctor_language", "text_for_farmer", "text_en"],
+}
+
+DOCTOR_REPLY_SYSTEM = """\
+A government vet is replying to a livestock farmer in rural India through the PashuVaani app.
+Rewrite the vet's message for the farmer: same meaning, nothing added or removed, in the farmer's language
+and script, in simple spoken village words (the farmer may not read well; it will be read aloud). Keep
+medicine names, doses and numbers exactly as the vet said them: the vet is allowed to prescribe.
+If the vet already wrote in the farmer's language, keep the words. Also give the vet's message in English.
+"""
+
+
+async def doctor_reply_for_farmer(text: str, farmer_lang: str) -> DoctorReply:
+    """Translate the doctor's words into the farmer's language (the vet may prescribe; PashuVaani may not)."""
+    lang_name = languages.LANGUAGES.get(languages.normalize(farmer_lang), ("Hindi", ""))[0]
+    prompt = f"<farmer_language>{lang_name}</farmer_language>\n<vet_message>{text}</vet_message>"
+    if gemini.enabled():
+        try:
+            return DoctorReply.model_validate(
+                await gemini.generate_json(DOCTOR_REPLY_SYSTEM, [{"text": prompt}], DOCTOR_REPLY_SCHEMA))
+        except (gemini.GeminiError, ValidationError) as e:
+            raise AgentError(f"gemini: {e}") from e
+    resp = await client().messages.create(
+        model=config.CLAUDE_MODEL, max_tokens=4000,
+        system=DOCTOR_REPLY_SYSTEM,
+        output_config={"format": {"type": "json_schema", "schema": {**DOCTOR_REPLY_SCHEMA, "additionalProperties": False}}},
+        messages=[{"role": "user", "content": prompt}],
+    )
+    body = next((b.text for b in resp.content if b.type == "text"), "")
+    return DoctorReply.model_validate(json.loads(body))
+
+
+# ---------------- English for the doctor ----------------
+
+TRANSLATE_SYSTEM = """\
+Translate each message of a conversation between a livestock farmer in rural India, the PashuVaani
+helpline and a vet into plain English for the vet. Keep the meaning exactly; keep numbers, animal names
+and medicine words as they are; do not add anything. Return one translation per input, in the same order.
+If a message is already English, return it unchanged.
+"""
+
+TRANSLATE_SCHEMA = {
+    "type": "object",
+    "properties": {"translations": {"type": "array", "items": {"type": "string"}}},
+    "required": ["translations"],
+}
+
+
+async def translate_to_english(texts: list[str]) -> list[str]:
+    numbered = json.dumps([{"n": i + 1, "text": t} for i, t in enumerate(texts)], ensure_ascii=False)
+    prompt = f"<messages>{numbered}</messages>"
+    if gemini.enabled():
+        try:
+            out = await gemini.generate_json(TRANSLATE_SYSTEM, [{"text": prompt}], TRANSLATE_SCHEMA, temperature=0.0)
+        except gemini.GeminiError as e:
+            raise AgentError(f"gemini: {e}") from e
+    else:
+        try:
+            resp = await client().messages.create(
+                model=config.CLAUDE_MODEL, max_tokens=8000, system=TRANSLATE_SYSTEM,
+                output_config={"format": {"type": "json_schema", "schema": {**TRANSLATE_SCHEMA, "additionalProperties": False}}},
+                messages=[{"role": "user", "content": prompt}])
+            out = json.loads(next((b.text for b in resp.content if b.type == "text"), "{}"))
+        except (anthropic.APIError, TypeError, json.JSONDecodeError) as e:
+            raise AgentError(f"translate: {e}") from e
+    tr = [str(x) for x in out.get("translations", [])]
+    if len(tr) != len(texts):
+        raise AgentError(f"translate: got {len(tr)} translations for {len(texts)} messages")
+    return tr

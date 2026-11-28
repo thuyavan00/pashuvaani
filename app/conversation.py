@@ -14,7 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import agent, config, db, geo, languages, safety, speech
+from . import agent, config, db, gemini, geo, languages, safety, speech
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
@@ -26,10 +26,8 @@ URGENCY_RANK = {"none": 0, "green": 1, "yellow": 2, "red": 3}
 class Channel(Protocol):
     name: str
 
-    async def download(self, file_id: str, subdir: str, suffix: str) -> Path: ...
-    def keyboard(self, labels: dict[str, str], need_phone: bool) -> dict[str, Any]: ...
-    async def send_text(self, channel_id: str, text: str, reply_markup: dict | None = None) -> None: ...
-    async def send_voice(self, channel_id: str, ogg: Path, reply_markup: dict | None = None) -> None: ...
+    async def send_text(self, channel_id: str, text: str) -> None: ...
+    async def send_voice(self, channel_id: str, ogg: Path) -> None: ...
 
 
 # ---------------------------------------------------------------- sending
@@ -37,7 +35,6 @@ class Channel(Protocol):
 async def say(ch: Channel, farmer: dict[str, Any], lang: str, spoken: str, text: str | None = None,
               case_id: int | None = None) -> None:
     """Send a voice note in the farmer's language plus a text copy/summary, and log both."""
-    markup = ch.keyboard(languages.button_labels(lang), need_phone=not farmer.get("phone"))
     ogg = await speech.synthesize(spoken, lang)
     if ogg:
         from . import audio
@@ -45,17 +42,21 @@ async def say(ch: Channel, farmer: dict[str, Any], lang: str, spoken: str, text:
         if dur > 40:
             log.warning("voice reply is %.0fs (target < 40s) for farmer %s", dur, farmer["id"])
         await ch.send_voice(farmer["channel_id"], ogg)
-    await ch.send_text(farmer["channel_id"], text or spoken, reply_markup=markup)
+    await ch.send_text(farmer["channel_id"], text or spoken)
     db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="out", kind="audio" if ogg else "text",
                    media_path=str(ogg) if ogg else None, transcript=spoken, language=lang)
 
 
 # ---------------------------------------------------------------- state helpers
 
-def allowed_actions(conv: dict[str, Any]) -> list[str]:
+def allowed_actions(conv: dict[str, Any], has_problem: bool = True) -> list[str]:
+    """has_problem: the case already holds a health problem. Until then the farmer may just be talking
+    about their herd or sending the doctor a note, so a plain reply (no triage) is allowed."""
     stage = conv["stage"]
-    if stage == "followup":
-        return ["followup_update", "escalate_to_human"]
+    if stage == "gathering" and not has_problem:
+        return ["ask_followup", "confirm_facts", "escalate_to_human", "just_reply"]
+    if stage == "followup":   # the 2-day check-in, or the doctor wrote to the farmer
+        return ["followup_update", "escalate_to_human", "just_reply"]
     if stage == "confirming":
         if conv.get("confirm_attempts", 0) >= config.MAX_CONFIRM_ATTEMPTS:
             return ["give_advice", "escalate_to_human"]
@@ -106,9 +107,9 @@ def advice_speech(turn: agent.TriageTurn, lang: str, vet: dict[str, Any] | None)
         parts.append(languages.phrase("isolate", lang))
     if urgency in ("yellow", "red"):
         parts.append(languages.phrase("confirm_vet", lang))
-        if vet:
+        if vet and vet.get("phone"):
             parts.append(languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"]))
-        if urgency == "red" or not vet:
+        if urgency == "red" or not (vet and vet.get("phone")):
             parts.append(languages.phrase("call_1962", lang))
     spoken = " ".join(p for p in parts if p)
 
@@ -119,9 +120,9 @@ def advice_speech(turn: agent.TriageTurn, lang: str, vet: dict[str, Any] | None)
     if turn.reportable_disease != "none":
         lines.append("⚠️ " + languages.phrase("isolate", lang))
     if urgency in ("yellow", "red"):
-        if vet:
+        if vet and vet.get("phone"):
             lines.append("🏥 " + languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"]))
-        if urgency == "red" or not vet:
+        if urgency == "red" or not (vet and vet.get("phone")):
             lines.append("☎️ " + languages.phrase("call_1962", lang))
         lines.append(languages.phrase("confirm_vet", lang))
     return spoken, "\n".join(lines)
@@ -153,37 +154,23 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         db.clear_conversation(msg.channel_id)
         conv = None
 
-    if msg.kind == "start":
-        db.add_message(farmer_id=farmer["id"], direction="in", kind="text", ext_message_id=msg.ext_id, transcript="/start")
-        await say(ch, farmer, lang, languages.phrase("welcome", lang))
-        return
-
-    if msg.kind == "contact":
-        db.update_farmer(farmer["id"], phone=msg.phone)
-        db.add_message(farmer_id=farmer["id"], direction="in", kind="text", ext_message_id=msg.ext_id,
-                       transcript="[shared phone number]")
-        farmer = db.get_or_create_farmer(msg.channel_id)
-        await ch.send_text(farmer["channel_id"], "✅", reply_markup=ch.keyboard(languages.button_labels(lang), False))
-        return
-
     if msg.kind == "location":
         district = geo.district_for(msg.lat, msg.lon)  # type: ignore[arg-type]
         db.update_farmer(farmer["id"], lat=msg.lat, lon=msg.lon, district=district)
         if conv and conv.get("case_id"):
-            db.update_case(conv["case_id"], lat=msg.lat, lon=msg.lon, district=district)
+            vet = geo.doctor_for(msg.lat, msg.lon)
+            db.update_case(conv["case_id"], lat=msg.lat, lon=msg.lon, district=district,
+                           vet_hospital_id=vet["id"] if vet else None)
         db.add_message(farmer_id=farmer["id"], case_id=conv.get("case_id") if conv else None, direction="in",
                        kind="location", ext_message_id=msg.ext_id, transcript=f"{msg.lat},{msg.lon}")
         farmer = db.get_or_create_farmer(msg.channel_id)
         await say(ch, farmer, lang, languages.phrase("location_received", lang))
         return
 
-    if msg.kind == "unsupported":
-        await say(ch, farmer, lang, languages.phrase("welcome", lang))
-        return
-
     # --- the message carries content: start or continue a case
     if conv is None:
-        case_id = db.create_case(farmer)
+        vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
+        case_id = db.create_case(farmer, vet["id"] if vet else None)
         conv = {"channel_id": msg.channel_id, "case_id": case_id, "stage": "gathering",
                 "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
     case_id = conv["case_id"]
@@ -192,7 +179,7 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
     stt_lang = None
     msg_id = None
     if msg.kind == "image":
-        path = msg.media_path or await ch.download(msg.media_file_id, "photos", ".jpg")  # type: ignore[arg-type]
+        path = msg.media_path
         conv["photo_paths"].append(str(path))
         msg_id = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="in", kind="image",
                                 ext_message_id=msg.ext_id, media_path=str(path), transcript=msg.text)
@@ -205,13 +192,29 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         else:
             new_text = "[The farmer sent a new photo without speaking.]"
 
+    elif msg.kind == "audio" and gemini.enabled() and not await _sarvam_heard(msg, lang):
+        # No Sarvam (or Sarvam failed): Gemini listens and answers in the same request.
+        heard = (msg.text or "").strip()
+        msg_id = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="in", kind="audio",
+                                ext_message_id=msg.ext_id, media_path=str(msg.media_path), transcript=heard or None)
+        note = "[The farmer's voice note is attached as audio. Listen to it.]"
+        if heard:
+            note += f" (The phone's speech recognition guessed: {heard})"
+        await run_agent_turn(ch, farmer, conv, note, None, msg_id, audio=msg.media_path)
+        return
+
     elif msg.kind == "audio":
-        path = msg.media_path or await ch.download(msg.media_file_id, "voice", ".ogg")  # type: ignore[arg-type]
-        try:
-            tr = await speech.transcribe(path, lang_hint=lang)
-        except speech.STTError as e:
-            log.error("all STT providers failed: %s", e)
-            tr = speech.Transcription("", lang, 0.0, "failed", 0.0)
+        path = msg.media_path
+        tr = _heard.pop(msg.ext_id, None)
+        if tr is None:
+            try:
+                tr = await speech.transcribe(path, lang_hint=lang)  # type: ignore[arg-type]
+            except speech.STTError as e:
+                log.warning("server speech-to-text unavailable: %s", e)
+                tr = speech.Transcription("", lang, 0.0, "failed", 0.0)
+        if (not tr.text or tr.confidence < config.MIN_STT_CONFIDENCE) and (msg.text or "").strip():
+            # the app's own speech recognition heard the farmer; use that transcript
+            tr = speech.Transcription(msg.text.strip(), lang, 0.8, "browser", tr.duration)
         msg_id = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="in", kind="audio",
                                 ext_message_id=msg.ext_id, media_path=str(path), transcript=tr.text,
                                 language=tr.language, stt_confidence=tr.confidence)
@@ -230,17 +233,40 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
     await run_agent_turn(ch, farmer, conv, new_text, stt_lang, msg_id)
 
 
+_heard: dict[str, speech.Transcription] = {}
+
+
+async def _sarvam_heard(msg: InboundMessage, lang: str) -> bool:
+    """With a Sarvam key, Sarvam turns the voice note into text (language detected). Keeps the result for the
+    audio branch and returns True; returns False when there is no key or Sarvam failed (Gemini then listens)."""
+    if not config.SARVAM_API_KEY:
+        return False
+    try:
+        _heard[msg.ext_id] = await speech.transcribe(msg.media_path, lang_hint=lang)  # type: ignore[arg-type]
+        return True
+    except speech.STTError as e:
+        log.warning("Sarvam speech-to-text failed, Gemini will listen instead: %s", e)
+        return False
+
+
 async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], new_text: str,
-                         stt_lang: str | None, msg_id: int | None) -> agent.TriageTurn | None:
+                         stt_lang: str | None, msg_id: int | None,
+                         audio: Path | None = None) -> agent.TriageTurn | None:
     case_id = conv["case_id"]
     case = db.get_case(case_id)
-    vet = geo.nearest_hospital(farmer.get("lat"), farmer.get("lon"))
-    allowed = allowed_actions(conv)
+    vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
+    has_problem = bool(case and (case.get("symptoms_en") or case.get("condition_en") or case.get("urgency")))
+    allowed = allowed_actions(conv, has_problem)
+    if conv["history"] and conv["history"][-1].get("role") == "doctor" and "just_reply" not in allowed:
+        allowed.append("just_reply")   # the farmer may be answering the doctor, not PashuVaani
     ctx = {
         "stage": conv["stage"], "allowed_actions": allowed, "followups_asked": conv["followups_asked"],
         "confirm_attempts": conv["confirm_attempts"], "stt_language": stt_lang, "history": conv["history"],
         "farmer": {"village": farmer.get("village"), "district": farmer.get("district"),
-                   "known_language": farmer.get("language"), "location_shared": farmer.get("lat") is not None},
+                   "known_language": farmer.get("language"), "location_shared": farmer.get("lat") is not None,
+                   "known_herd": [{"species": a["species"], "name": a["name"] or "", "count": a["count"]}
+                                  for a in db.query("SELECT species, name, count FROM animals WHERE farmer_id=?",
+                                                    (farmer["id"],))]},
         "case": case_context(case),
     }
     photos = [Path(p) for p in conv["photo_paths"] if Path(p).exists()]
@@ -248,7 +274,15 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     turn: agent.TriageTurn | None = None
     for attempt in range(2):
         try:
-            turn = await agent.run_turn(ctx, new_text, photos)
+            turn = await (agent.run_turn(ctx, new_text, photos, audio=audio) if audio
+                          else agent.run_turn(ctx, new_text, photos))
+        except agent.AgentBusy as e:
+            # free-tier limit: keep the conversation where it is and ask the farmer to try again
+            log.warning("AI busy: %s", e)
+            lang = farmer.get("language") or stt_lang or "hi"
+            db.save_conversation(conv)
+            await say(ch, farmer, lang, languages.phrase("busy", lang), case_id=case_id)
+            return None
         except agent.AgentError as e:
             log.error("agent error: %s", e)
             turn = None
@@ -263,6 +297,10 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
 
     if msg_id and turn:
         db.execute("UPDATE messages SET translation_en=?, language=? WHERE id=?", (turn.transcript_en, lang, msg_id))
+        if audio is not None and turn.heard_text.strip():
+            db.execute("UPDATE messages SET transcript=?, stt_confidence=? WHERE id=?",
+                       (turn.heard_text.strip(), 0.9 if turn.understood else 0.3, msg_id))
+            new_text = turn.heard_text.strip()
     if turn and farmer.get("language") != lang:
         db.update_farmer(farmer["id"], language=lang)
         db.update_case(case_id, language=lang)
@@ -275,11 +313,27 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     if turn is not None:
         conv["history"].append({"role": "farmer", "text": f"{new_text}  (English: {turn.transcript_en})"})
         _record_facts(case_id, farmer, turn)
+        if turn.note_for_doctor.strip() or turn.note_for_doctor_en.strip():
+            db.add_note(farmer["id"], case_id, vet["id"] if vet else None,
+                        turn.note_for_doctor.strip() or turn.note_for_doctor_en.strip(), turn.note_for_doctor_en.strip())
 
     # ---- act
     if turn is None or turn.action == "escalate_to_human":
         await _escalate(ch, farmer, conv, lang, turn)
         return turn
+
+    if turn.action == "just_reply":
+        # not a health problem (herd update, note for the doctor, greeting): answer, keep the chat open,
+        # and keep this conversation off the doctor's case list unless a problem comes up later
+        if not has_problem:
+            db.update_case(case_id, status="info")
+        conv["history"].append({"role": "pashuvaani", "text": turn.reply_text})
+        db.save_conversation(conv)
+        await say(ch, farmer, lang, turn.reply_text.strip() or "✅", case_id=case_id)
+        return turn
+
+    if (case or {}).get("status") == "info":
+        db.update_case(case_id, status="gathering")   # a health problem came up in this conversation
 
     if turn.action == "ask_followup":
         conv["followups_asked"] += 1
@@ -305,7 +359,8 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             case_id, status="advised", urgency=turn.urgency, condition_en=turn.condition_en,
             condition_local=turn.condition_local, first_aid=turn.first_aid[:4], advice_text=spoken,
             reportable_disease=None if turn.reportable_disease == "none" else turn.reportable_disease,
-            nearest_vet=vet, followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS,
+            nearest_vet=vet, vet_hospital_id=vet["id"] if vet else None,
+            followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS,
         )
         db.clear_conversation(conv["channel_id"])
         await say(ch, farmer, lang, spoken, summary, case_id=case_id)
@@ -337,9 +392,24 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
 
 def _record_facts(case_id: int, farmer: dict[str, Any], turn: agent.TriageTurn) -> None:
     fields: dict[str, Any] = {}
+    patient_id = None
+    for h in turn.herd:  # herd tracking: named animals and herd counts the farmer mentioned
+        if h.species == "unknown" and not h.name:
+            continue
+        species = h.species if h.species != "unknown" else (turn.animal if turn.animal != "unknown" else "other")
+        update = h.update if h.update != "none" or not h.count or h.name else "set"  # a bare number = herd size
+        aid = db.apply_herd_update(farmer["id"], species, h.name, update, h.count, case_id if h.is_patient else None)
+        if h.is_patient:
+            patient_id = aid
     if turn.animal not in ("unknown",):
         fields["species"] = turn.animal
-        fields["animal_id"] = db.get_or_create_animal(farmer["id"], turn.animal)
+        if not patient_id:  # keep an animal linked earlier in this case if it is the same species
+            prev = db.one("SELECT a.id FROM cases c JOIN animals a ON a.id=c.animal_id WHERE c.id=? AND a.species=?",
+                          (case_id, turn.animal))
+            patient_id = prev["id"] if prev else None
+        fields["animal_id"] = patient_id or db.upsert_animal(farmer["id"], turn.animal, case_id=case_id)
+    elif patient_id:
+        fields["animal_id"] = patient_id
     if turn.animals_affected:
         fields["animals_affected"] = turn.animals_affected
     if turn.symptoms_en:
@@ -359,10 +429,11 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
     if URGENCY_RANK.get(case.get("urgency") or "none", 0) > URGENCY_RANK[urgency]:
         urgency = case["urgency"]
     spoken = languages.phrase("human_handoff", lang)
-    vet = geo.nearest_hospital(farmer.get("lat"), farmer.get("lon"))
-    if vet:
+    vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
+    if vet and vet.get("phone"):
         spoken += " " + languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"])
     db.update_case(case_id, status="escalated", urgency=urgency, needs_human=1, nearest_vet=vet,
+                   vet_hospital_id=vet["id"] if vet else case.get("vet_hospital_id"),
                    reportable_disease=(turn.reportable_disease if turn and turn.reportable_disease != "none" else None),
                    followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS)
     db.clear_conversation(conv["channel_id"])
@@ -374,15 +445,12 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
 
 # ---------------------------------------------------------------- two-day check-in
 
-async def send_due_followups(ch: Channel, prefix: str = "tg:") -> int:
+async def send_due_followups(ch: Channel, prefix: str = "app:") -> int:
     due = db.query(
         "SELECT c.*, f.channel_id FROM cases c JOIN farmers f ON f.id=c.farmer_id WHERE c.followup_due <= ?"
         " AND c.followup_sent_at IS NULL AND c.status IN ('advised','escalated')", (db.now(),))
     sent = 0
     for c in due:
-        if str(c["channel_id"]).startswith("seed:"):
-            db.update_case(c["id"], followup_sent_at=db.now())  # seeded demo farmers have no chat
-            continue
         if not str(c["channel_id"]).startswith(prefix):
             continue  # belongs to another channel
         async with _locks[c["channel_id"]]:
@@ -403,7 +471,7 @@ async def send_due_followups(ch: Channel, prefix: str = "tg:") -> int:
     return sent
 
 
-async def followup_loop(ch: Channel, every: float = 30.0, prefix: str = "tg:") -> None:
+async def followup_loop(ch: Channel, every: float = 30.0, prefix: str = "app:") -> None:
     while True:
         try:
             await send_due_followups(ch, prefix)

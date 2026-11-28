@@ -1,7 +1,9 @@
 """Speech-to-text and text-to-speech.
 
-STT order: Sarvam (saarika) -> Bhashini ASR -> Whisper (OpenAI-compatible endpoint).
-TTS: Sarvam Bulbul. If TTS fails, the farmer still gets the text summary.
+With a Sarvam key, Sarvam does all the audio: speech-to-text (saaras, language auto-detected) and the
+spoken replies (bulbul). Gemini is then used only for thinking (triage). Without Sarvam, Gemini listens.
+STT order: Sarvam -> Gemini (only when there is no Sarvam key) -> Bhashini ASR -> Whisper.
+If TTS fails, the farmer still gets the text, and the app reads it with the browser's voice.
 """
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ from . import audio, config, languages
 log = logging.getLogger(__name__)
 
 SARVAM_BASE = "https://api.sarvam.ai"
-SARVAM_MAX_SECONDS = 28  # Sarvam's synchronous STT accepts short clips; longer notes are chunked
-TTS_MAX_CHARS = 450      # keep each Bulbul request comfortably under its input limit
+SARVAM_MAX_SECONDS = 28  # Sarvam's REST STT takes up to 30 s per request; longer notes are chunked
+TTS_MAX_CHARS = 1500     # Bulbul accepts up to 2,500 characters per request
 
 
 @dataclass
@@ -70,7 +72,7 @@ async def _sarvam_stt(wav: Path, duration: float, client: httpx.AsyncClient) -> 
             r = await client.post(
                 f"{SARVAM_BASE}/speech-to-text",
                 headers={"api-subscription-key": config.SARVAM_API_KEY},
-                data={"model": config.SARVAM_STT_MODEL, "language_code": "unknown"},
+                data={"model": config.SARVAM_STT_MODEL, "language_code": "unknown", "mode": "transcribe"},
                 files={"file": (p.name, fh, "audio/wav")},
                 timeout=60,
             )
@@ -86,6 +88,19 @@ async def _sarvam_stt(wav: Path, duration: float, client: httpx.AsyncClient) -> 
     lang = languages.normalize(max(set(langs), key=langs.count) if langs else None)
     prob = sum(probs) / len(probs) if probs else None
     return Transcription(text, lang, _heuristic_confidence(text, duration, prob), "sarvam", duration)
+
+
+async def _gemini_stt(wav: Path, duration: float) -> Transcription:
+    """Gemini listens to the recording: transcript in the speaker's script plus the detected language."""
+    from . import gemini
+    try:
+        out = await gemini.transcribe(wav)
+    except gemini.GeminiError as e:
+        raise STTError(f"gemini: {e}") from e
+    text = (out.get("transcript") or "").strip()
+    lang = languages.normalize(None if out.get("language_code") == "other" else out.get("language_code"))
+    conf = _heuristic_confidence(text, duration, None) if out.get("clear", True) else min(0.3, _heuristic_confidence(text, duration, None))
+    return Transcription(text, lang, conf, "gemini", duration)
 
 
 async def _bhashini_stt(wav: Path, duration: float, lang_hint: str, client: httpx.AsyncClient) -> Transcription:
@@ -143,6 +158,8 @@ async def transcribe(src: Path, lang_hint: str | None = None) -> Transcription:
         providers = []
         if config.SARVAM_API_KEY:
             providers.append(lambda: _sarvam_stt(wav, duration, client))
+        if config.GEMINI_API_KEY and not config.SARVAM_API_KEY:
+            providers.append(lambda: _gemini_stt(wav, duration))
         if config.BHASHINI_URL and config.BHASHINI_KEY:
             providers.append(lambda: _bhashini_stt(wav, duration, lang_hint or "hi", client))
         if config.WHISPER_URL:
@@ -153,7 +170,7 @@ async def transcribe(src: Path, lang_hint: str | None = None) -> Transcription:
             except (STTError, httpx.HTTPError, KeyError, IndexError, ValueError) as e:
                 log.warning("STT provider failed: %s", e)
                 errors.append(str(e))
-    raise STTError("; ".join(errors) or "no STT provider configured (set SARVAM_API_KEY)")
+    raise STTError("; ".join(errors) or "no STT provider configured (set GEMINI_API_KEY or SARVAM_API_KEY)")
 
 
 def _chunks(text: str, limit: int) -> list[str]:
@@ -183,14 +200,20 @@ async def synthesize(text: str, lang: str) -> Path | None:
     try:
         async with httpx.AsyncClient() as client:
             for i, chunk in enumerate(_chunks(text, TTS_MAX_CHARS)):
-                r = await client.post(
-                    f"{SARVAM_BASE}/text-to-speech",
-                    headers={"api-subscription-key": config.SARVAM_API_KEY},
-                    json={"text": chunk, "target_language_code": languages.tts_code(lang),
-                          "speaker": config.SARVAM_TTS_SPEAKER, "model": config.SARVAM_TTS_MODEL,
-                          "pace": 0.95, "speech_sample_rate": 22050},
-                    timeout=60,
-                )
+                body = {"text": chunk, "language_code": languages.tts_code(lang),
+                        "speaker": config.SARVAM_TTS_SPEAKER, "model": config.SARVAM_TTS_MODEL,
+                        "pace": 0.95, "speech_sample_rate": 22050}
+                r = await client.post(f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60,
+                                      headers={"api-subscription-key": config.SARVAM_API_KEY})
+                if r.status_code in (400, 422) and "target_language_code" in r.text:
+                    # older API versions name the field target_language_code
+                    body["target_language_code"] = body.pop("language_code")
+                    r = await client.post(f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60,
+                                          headers={"api-subscription-key": config.SARVAM_API_KEY})
+                if r.status_code == 402:
+                    log.error("Sarvam credits are used up; replies fall back to the browser voice")
+                if r.status_code >= 400:
+                    log.warning("Sarvam TTS %s: %s", r.status_code, r.text[:300])
                 r.raise_for_status()
                 wav = out_dir / f"{stem}.{i}.wav"
                 wav.write_bytes(base64.b64decode("".join(r.json()["audios"])))
