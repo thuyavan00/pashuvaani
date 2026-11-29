@@ -95,6 +95,10 @@ async def _post(model: str, body: dict[str, Any], timeout: float) -> httpx.Respo
         raise GeminiError(f"network: {type(e).__name__} {e}".strip()) from e
 
 
+def _no_thinking_support(r: httpx.Response) -> bool:
+    return r.status_code == 400 and "thinking" in r.text.lower()
+
+
 async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Response:
     """Main model, retried once; then the fallback model (Flash-Lite). 429 = our free-tier limit,
     5xx = Google overloaded, timeout/network = Google too slow. All of these are temporary, so they end in
@@ -104,9 +108,14 @@ async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Res
         models.append(config.GEMINI_FALLBACK_MODEL)
     last = ""
     for model in models:
+        mbody = body
         for attempt in range(2):
             try:
-                r = await _post(model, body, timeout)
+                r = await _post(model, mbody, timeout)
+                if _no_thinking_support(r):   # this model has no such thinking level: use its default
+                    mbody = {**body, "generationConfig": {k: v for k, v in body["generationConfig"].items()
+                                                          if k != "thinkingConfig"}}
+                    r = await _post(model, mbody, timeout)
             except GeminiError as e:   # timed out or unreachable: don't wait again, try the next model
                 last = f"{model} {e}"
                 break
@@ -133,7 +142,7 @@ async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Res
 
 
 async def generate_json(system: str, parts: list[dict[str, Any]], schema: dict[str, Any],
-                        temperature: float = 0.2, timeout: float = 45) -> dict[str, Any]:
+                        temperature: float = 0.2, timeout: float | None = None) -> dict[str, Any]:
     """One structured-output call. Returns the parsed JSON object."""
     if not config.GEMINI_API_KEY:
         raise GeminiError("GEMINI_API_KEY is not set")
@@ -143,7 +152,9 @@ async def generate_json(system: str, parts: list[dict[str, Any]], schema: dict[s
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": to_gemini_schema(schema),
                              "temperature": temperature},
     }
-    r = await _post_with_fallback(body, timeout)
+    if config.GEMINI_THINKING:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": config.GEMINI_THINKING}
+    r = await _post_with_fallback(body, timeout or config.GEMINI_TIMEOUT)
     data = r.json()
     if (fb := data.get("promptFeedback", {})).get("blockReason"):
         raise GeminiError(f"blocked: {fb['blockReason']}")

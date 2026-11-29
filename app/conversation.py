@@ -49,6 +49,9 @@ async def say(ch: Channel, farmer: dict[str, Any], lang: str, spoken: str, text:
 
 # ---------------------------------------------------------------- state helpers
 
+PHOTO_ONLY = "[The farmer sent a new photo without speaking.]"
+
+
 def allowed_actions(conv: dict[str, Any], has_problem: bool = True) -> list[str]:
     """has_problem: the case already holds a health problem. Until then the farmer may just be talking
     about their herd or sending the doctor a note, so a plain reply (no triage) is allowed."""
@@ -190,7 +193,7 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
             await say(ch, farmer, lang, languages.phrase("photo_received", lang), case_id=case_id)
             return
         else:
-            new_text = "[The farmer sent a new photo without speaking.]"
+            new_text = PHOTO_ONLY
 
     elif msg.kind == "audio" and gemini.enabled() and not await _sarvam_heard(msg, lang):
         # No Sarvam (or Sarvam failed): Gemini listens and answers in the same request.
@@ -336,7 +339,8 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         db.update_case(case_id, status="gathering")   # a health problem came up in this conversation
 
     if turn.action == "ask_followup":
-        conv["followups_asked"] += 1
+        if not new_text.startswith(PHOTO_ONLY):   # re-asking after a photo-only message does not use up a question
+            conv["followups_asked"] += 1
         spoken = with_photo_note(turn.reply_text, turn, lang)
         conv["history"].append({"role": "pashuvaani", "text": spoken})
         db.save_conversation(conv)
@@ -398,7 +402,8 @@ def _record_facts(case_id: int, farmer: dict[str, Any], turn: agent.TriageTurn) 
             continue
         species = h.species if h.species != "unknown" else (turn.animal if turn.animal != "unknown" else "other")
         update = h.update if h.update != "none" or not h.count or h.name else "set"  # a bare number = herd size
-        aid = db.apply_herd_update(farmer["id"], species, h.name, update, h.count, case_id if h.is_patient else None)
+        aid = db.apply_herd_update(farmer["id"], species, h.name, update, h.count, case_id if h.is_patient else None,
+                                   name_en=h.name_en)
         if h.is_patient:
             patient_id = aid
     if turn.animal not in ("unknown",):

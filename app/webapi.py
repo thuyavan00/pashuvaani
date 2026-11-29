@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import time
 import re
 import uuid
 from pathlib import Path
@@ -25,7 +26,7 @@ OPEN_STATUSES = ("gathering", "confirming", "advised", "escalated", "followup_se
 
 def _case_rows(where: list[str], params: list[Any], limit: int = 200) -> list[dict[str, Any]]:
     sql = ("SELECT c.*, f.name AS farmer_name, f.phone AS farmer_phone, f.village AS farmer_village,"
-           " a.name AS animal_name, h.doctor_name AS doctor_name, h.name AS hospital_name"
+           " a.name AS animal_name, a.name_en AS animal_name_en, h.doctor_name AS doctor_name, h.name AS hospital_name"
            " FROM cases c JOIN farmers f ON f.id=c.farmer_id LEFT JOIN animals a ON a.id=c.animal_id"
            " LEFT JOIN vet_hospitals h ON h.id=c.vet_hospital_id")
     if where:
@@ -56,9 +57,38 @@ def list_cases(urgency: str | None = None, days: int = 0, district: str | None =
     return _case_rows(where, params)
 
 
+_name_tries: dict[int, float] = {}
+
+
+async def fill_animal_names() -> None:
+    """Animals named before English spellings were kept (or when the AI left it out): spell them in
+    English letters once, so English readers see "Celestine", not "செலஸ்டின்". Cheap when nothing is missing."""
+    rows = db.query("SELECT id, name FROM animals WHERE name IS NOT NULL AND name!='' AND (name_en IS NULL OR name_en='')")
+    rows = [r for r in rows if db.now() - _name_tries.get(r["id"], 0) > 300]
+    if not rows:
+        return
+    for r in rows:
+        _name_tries[r["id"]] = db.now()
+    ascii_rows = [r for r in rows if r["name"].isascii()]
+    for r in ascii_rows:
+        db.execute("UPDATE animals SET name_en=? WHERE id=?", (r["name"], r["id"]))
+    rows = [r for r in rows if not r["name"].isascii()]
+    if not rows:
+        return
+    try:
+        names = await agent.names_in_english([r["name"] for r in rows])
+    except agent.AgentError as e:
+        log.warning("could not spell animal names in English: %s", e)
+        return
+    for r, n in zip(rows, names):
+        if n:
+            db.execute("UPDATE animals SET name_en=? WHERE id=?", (n, r["id"]))
+
+
 @router.get("/cases")
-def api_cases(urgency: str | None = None, days: int = 0, district: str | None = None,
+async def api_cases(urgency: str | None = None, days: int = 0, district: str | None = None,
               open_only: bool = False, farmer_id: int | None = None, vet_id: int | None = None):
+    await fill_animal_names()
     return list_cases(urgency, days, district, open_only, farmer_id, vet_id)
 
 
@@ -84,6 +114,7 @@ def api_doctor(vet_id: int):
 
 @router.get("/cases/{case_id}")
 async def api_case(case_id: int):
+    await fill_animal_names()
     rows = _case_rows(["c.id=?"], [case_id], 1)
     if not rows:
         raise HTTPException(404)
@@ -179,7 +210,7 @@ def api_farmers(q: str = ""):
         "SELECT f.*, COUNT(c.id) AS case_count, MAX(c.created_at) AS last_case_at,"
         " (SELECT COALESCE(SUM(a.count), 0) FROM animals a WHERE a.farmer_id=f.id AND a.count>0) AS animal_count,"
         " (SELECT COUNT(*) FROM messages m WHERE m.farmer_id=f.id AND m.direction='in') AS sent_count FROM farmers f"
-        " LEFT JOIN cases c ON c.farmer_id=f.id GROUP BY f.id ORDER BY last_case_at DESC")
+        " LEFT JOIN cases c ON c.farmer_id=f.id WHERE f.channel_id NOT LIKE 'demo:%' GROUP BY f.id ORDER BY last_case_at DESC")
     if q:
         ql = q.lower()
         rows = [r for r in rows if ql in (r["name"] or "").lower() or ql in (r["village"] or "").lower()
@@ -188,13 +219,14 @@ def api_farmers(q: str = ""):
 
 
 @router.get("/farmers/{farmer_id}")
-def api_farmer(farmer_id: int):
+async def api_farmer(farmer_id: int):
+    await fill_animal_names()
     f = db.one("SELECT * FROM farmers WHERE id=?", (farmer_id,))
     if not f:
         raise HTTPException(404)
     f["language_name"] = languages.LANGUAGES.get(f.get("language") or "", ("", ""))[0]
     f["animals"] = db.query(
-        "SELECT a.*, c.urgency AS last_urgency, c.status AS last_status, c.condition_en AS last_condition,"
+        "SELECT a.*, c.urgency AS last_urgency, c.status AS last_status, c.condition_en AS last_condition, c.condition_local AS last_condition_local,"
         " c.created_at AS last_case_at FROM animals a LEFT JOIN cases c ON c.id=a.last_case_id"
         " WHERE a.farmer_id=? AND a.count>0 ORDER BY a.species, a.name IS NULL, a.name", (farmer_id,))
     f["notes"] = db.query("SELECT * FROM notes WHERE farmer_id=? ORDER BY created_at DESC", (farmer_id,))
@@ -205,6 +237,47 @@ def api_farmer(farmer_id: int):
     f["cases"] = list_cases(farmer_id=farmer_id)
     f["messages"] = _messages("farmer_id=?", (farmer_id,))
     return f
+
+
+@router.get("/animals/{animal_id}")
+async def api_animal(animal_id: int):
+    """One animal and everything it went through: every case about it, newest first, and a short summary
+    (the farmer's language and English). The summary is made once and remade only when a case changes."""
+    await fill_animal_names()
+    a = db.one("SELECT a.*, f.name AS farmer_name, f.language AS farmer_language FROM animals a"
+               " JOIN farmers f ON f.id=a.farmer_id WHERE a.id=?", (animal_id,))
+    if not a:
+        raise HTTPException(404)
+    cases = sorted(_case_rows(["c.animal_id=?", "c.status!='info'"], [animal_id]), key=lambda c: c["created_at"], reverse=True)
+    a["cases"] = cases
+    a["summary"] = None
+    if cases:
+        changed = max(c.get("updated_at") or c["created_at"] for c in cases)
+        cached = json.loads(a["summary_json"]) if a.get("summary_json") else None
+        if cached and (a.get("summary_at") or 0) >= changed:
+            a["summary"] = cached
+        else:
+            history = {
+                "animal": {"species": a["species"], "name": a.get("name_en") or a.get("name") or "",
+                           "unnamed_group_size": a["count"] if not a.get("name") else None},
+                "cases_oldest_first": [{
+                    "date": time.strftime("%d %b %Y", time.localtime(c["created_at"])),
+                    "problem": c.get("condition_en"), "symptoms": c.get("symptoms_en"), "urgency": c.get("urgency"),
+                    "status": c.get("status"), "facts": c.get("facts_en"), "advice_given": c.get("first_aid"),
+                    "two_day_checkin": c.get("outcome"),
+                    "vet_said": [m["translation_en"] or m["transcript"] for m in _messages("case_id=? AND sender='doctor'", (c["id"],))
+                                 if m.get("translation_en") or m.get("transcript")],
+                } for c in reversed(cases)],
+            }
+            try:
+                a["summary"] = await agent.animal_summary(history, a.get("farmer_language") or "hi")
+                db.execute("UPDATE animals SET summary_json=?, summary_at=? WHERE id=?",
+                           (json.dumps(a["summary"], ensure_ascii=False), db.now(), animal_id))
+            except agent.AgentError as e:
+                log.warning("could not summarise animal %s: %s", animal_id, e)
+                a["summary"] = cached
+    a.pop("summary_json", None)
+    return a
 
 
 @router.get("/status")
@@ -259,7 +332,8 @@ def api_languages():
 
 
 @router.get("/map")
-def api_map(days: int = 30):
+async def api_map(days: int = 30):
+    await fill_animal_names()
     cases = [c for c in list_cases(days=days) if c.get("lat") is not None]
     return {"cases": cases, "alerts": api_alerts(), "hospitals": db.query("SELECT * FROM vet_hospitals")}
 

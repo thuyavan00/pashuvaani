@@ -27,6 +27,9 @@ async def lifespan(app: FastAPI):
     db.connect()
     if seed.seed():
         log.info("created the farmers and the doctor")
+        if config.DEMO_ON_FIRST_START:
+            from . import demo
+            demo.load()
     # Check-ins ("how is your animal now?") are saved to the farmer's log; the app shows and plays them.
     task = asyncio.create_task(conversation.followup_loop(AppChannel()))
     yield
@@ -87,6 +90,18 @@ async def farmer_talk(farmer_id: int, text: str = Form(""), transcript: str = Fo
             "conversation": db.get_conversation(cid)}
 
 
+_background: set[asyncio.Task] = set()
+
+
+async def _voice_doctor_reply(message_id: int, text: str, lang: str) -> None:
+    try:
+        tts = await speech.synthesize(text, lang)
+        if tts:
+            db.execute("UPDATE messages SET tts_path=? WHERE id=?", (str(tts), message_id))
+    except Exception:   # the farmer still has the words and the doctor's own voice
+        log.exception("could not voice the doctor's reply %s", message_id)
+
+
 @app.post("/api/cases/{case_id}/reply")
 async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | None = File(None)):
     """The doctor answers the farmer on a case, by voice note or text. The farmer sees it in their chat
@@ -116,11 +131,14 @@ async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | N
             for_farmer, said_en = out.text_for_farmer.strip() or said, out.text_en.strip() or said
         except agent.AgentError as e:
             log.warning("could not translate the doctor's reply, sending it as said: %s", e)
-        tts = await speech.synthesize(for_farmer, farmer_lang)
     mid = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="out", sender="doctor",
                          kind="audio" if media_path else "text", media_path=str(media_path) if media_path else None,
-                         tts_path=str(tts) if tts else None, transcript=for_farmer or None,
+                         tts_path=None, transcript=for_farmer or None,
                          translation_en=said_en or None, language=farmer_lang)
+    if for_farmer:   # the spoken version is made after Send returns, so the doctor is not kept waiting
+        task = asyncio.create_task(_voice_doctor_reply(mid, for_farmer, farmer_lang))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
     db.update_case(case_id, needs_human=0)   # the doctor has been in touch
     # let the farmer answer right away in that conversation, unless they are busy in another one
     conv = db.get_conversation(farmer["channel_id"])

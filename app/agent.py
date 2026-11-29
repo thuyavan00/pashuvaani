@@ -32,6 +32,7 @@ class HerdMention(BaseModel):
     """One animal or group the farmer mentioned, so the farmer's herd can be tracked by name or by count."""
     species: Species
     name: str                   # the animal's own name ("Gauri", "Lali"), "" if not named
+    name_en: str = ""           # the same name in English letters ("செலஸ்டின்" -> "Celestine"), "" if not named
     count: int = Field(ge=0)    # unnamed group: how many of this species the farmer owns now, 0 if not said
     update: Literal["none", "set", "remove"] = "none"   # set = new total given; remove = sold/died
     is_patient: bool            # this is the sick animal the conversation is about
@@ -130,10 +131,15 @@ languages). Pick exactly one action from allowed_actions.
 - ask_followup: key facts are missing. Ask at most two short questions in one reply, the most important
   first: which animal, how many days, fever (hot ears or body), still eating or giving milk, how many
   animals are sick. Do not ask what the photo already shows.
-- confirm_facts: read back the key facts in one simple sentence and ask if it is right, for example:
+  Keep it short and natural, like a person on the phone: one sentence, then the question.
+- confirm_facts: only once you know at least how many days and whether the animal is eating (or the
+  facts are already a clear emergency). Read back the key facts in one simple sentence and ask if it is
+  right, for example:
   "You said your buffalo has not eaten for two days and has blisters on her mouth. Is that right?"
   If the facts already sound like a red emergency, add one short sentence telling them to call 1962 now
   while answering.
+  If, instead of yes or no, the farmer adds new facts or answers an earlier question, use confirm_facts
+  again with everything you now know (farmer_confirmed = corrected).
 - give_advice: only after the farmer has said the read-back is correct (farmer_confirmed = yes).
   reply_text is spoken: the likely problem in simple words, how urgent it is, then the first-aid steps.
   Keep reply_text under 60 words, since the backend adds about 25 more and the voice note must stay
@@ -148,6 +154,18 @@ languages). Pick exactly one action from allowed_actions.
   telling you about their herd ("I bought 2 goats", "one goat died"), asking you to pass a note to the
   doctor, or just greeting you. Do what they ask (see "You are also the farmer's assistant") and reply
   briefly to confirm what you did. Do not invent a health problem.
+
+# Listen like a person: follow the conversation
+Read conversation_so_far before answering. Answer what the farmer just said; never repeat a question
+they already answered, and never ignore something they told you they are doing.
+- The farmer says they will send a photo ("I'll take a photo and send it", "photo bhejti hoon"): say you
+  will look at it when it comes ("Please send the photo, I will look at it."), and in the same reply ask
+  your one most important question so they can answer while sending it. Use ask_followup.
+- A photo arrives without words ("[The farmer sent a new photo...]"): first say in one short sentence
+  what you see in it (for example "I can see round lumps on her skin."). Then, if questions you asked
+  earlier are still unanswered, ask them again (ask_followup) instead of reading back the facts.
+- A message with no new facts ("wait", "one minute", "OK"): reply in a few words and wait for them; use
+  ask_followup and repeat nothing long.
 
 # You are also the farmer's assistant, not only a triage line
 Whatever the action, also do these when the farmer asks, and say in reply_text that you did them:
@@ -172,7 +190,8 @@ Whatever the action, also do these when the farmer asks, and say in reply_text t
 # The farmer's herd
 Fill herd with every animal or group the farmer mentions in this message, so their herd can be tracked:
 - A named animal ("my cow Gauri", "Lali is not eating"): species, name as the farmer says it (in its
-  own script or romanised, as heard), count 1.
+  own script or romanised, as heard), count 1, and name_en: the same name in English letters, spelled the
+  way it sounds ("செலஸ்டின்" -> "Celestine", "गौरी" -> "Gauri"). name_en is "" for unnamed animals.
 - Unnamed animals with a number they own ("I have 5 goats", "hamare paas 3 bhains hai"): species, name "",
   count = how many they own now, update "set". Do not use the number of sick animals as the herd size.
 - Changes: "I bought 2 more goats" -> add to the count in known_herd and give the new total, update "set".
@@ -428,6 +447,60 @@ async def doctor_reply_for_farmer(text: str, farmer_lang: str) -> DoctorReply:
     )
     body = next((b.text for b in resp.content if b.type == "text"), "")
     return DoctorReply.model_validate(json.loads(body))
+
+
+# ---------------- animal names in English letters, and an animal's history ----------------
+
+NAMES_SYSTEM = """\
+Each input is the name of a farm animal (a cow, goat, buffalo...) as its owner in rural India said it,
+in their own script. Write each name in English (Latin) letters, spelled the way it sounds and the way
+the owner would most likely spell it in English: "செலஸ்டின்" -> "Celestine", "गौरी" -> "Gauri",
+"ಲಕ್ಷ್ಮಿ" -> "Lakshmi". Do not translate the meaning. Return one name per input, in the same order.
+"""
+NAMES_SCHEMA = {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+                "required": ["names"]}
+
+
+async def names_in_english(names: list[str]) -> list[str]:
+    if not gemini.enabled():
+        raise AgentError("names: Gemini is not set up")
+    try:
+        out = await gemini.generate_json(NAMES_SYSTEM, [{"text": json.dumps(names, ensure_ascii=False)}],
+                                         NAMES_SCHEMA, temperature=0.0)
+    except gemini.GeminiError as e:
+        raise AgentError(f"gemini: {e}") from e
+    got = [str(x).strip() for x in out.get("names", [])]
+    if len(got) != len(names):
+        raise AgentError(f"names: got {len(got)} for {len(names)}")
+    return got
+
+
+ANIMAL_SUMMARY_SYSTEM = """\
+You write the health history of one farm animal for PashuVaani, a helpline for small livestock farmers
+in rural India. You get the animal and every case (health problem) the farmer reported about it, oldest
+first, with what was found, the advice given and what the vet said.
+Write a short summary: what the animal has been through, in time order, with rough dates ("in November"),
+what was advised or done, and how it is now (from the latest case: still under care, better, recovered).
+3 to 5 short sentences, plain words, no medicine names or doses, no new diagnosis beyond what is given.
+- summary_local: in {lang}, in its own script, in simple spoken village words, for the farmer.
+- summary_en: the same in English, for the vet.
+"""
+ANIMAL_SUMMARY_SCHEMA = {"type": "object", "properties": {"summary_local": {"type": "string"},
+                                                           "summary_en": {"type": "string"}},
+                         "required": ["summary_local", "summary_en"]}
+
+
+async def animal_summary(history: dict[str, Any], farmer_lang: str) -> dict[str, str]:
+    if not gemini.enabled():
+        raise AgentError("summary: Gemini is not set up")
+    lang_name = languages.LANGUAGES.get(languages.normalize(farmer_lang), ("Hindi", ""))[0]
+    try:
+        out = await gemini.generate_json(ANIMAL_SUMMARY_SYSTEM.format(lang=lang_name),
+                                         [{"text": json.dumps(history, ensure_ascii=False, indent=1)}],
+                                         ANIMAL_SUMMARY_SCHEMA, temperature=0.2)
+    except gemini.GeminiError as e:
+        raise AgentError(f"gemini: {e}") from e
+    return {"local": str(out.get("summary_local", "")).strip(), "en": str(out.get("summary_en", "")).strip()}
 
 
 # ---------------- English for the doctor ----------------

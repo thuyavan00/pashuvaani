@@ -9,8 +9,11 @@ services:
     environment:
       # Set to 1 to enable /dev/run-followups (never on a public deployment)
       PASHUVAANI_DEV: ${PASHUVAANI_DEV:-0}
+      # 1 = on the very first start (empty database), add the demo cases across India for the
+      # district map. Remove them later with: docker compose exec pashuvaani python -m app.demo remove
+      PASHUVAANI_DEMO: ${PASHUVAANI_DEMO:-1}
     ports:
-      - "8000:8000"
+      - "${PASHUVAANI_PORT:-8000}:8000"
     volumes:
       - pashuvaani-data:/data   # SQLite database + voice notes + photos
 

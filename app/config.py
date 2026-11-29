@@ -29,8 +29,12 @@ BHASHINI_ASR_SERVICE_ID = os.getenv("BHASHINI_ASR_SERVICE_ID", "")
 
 # LLM. Gemini (free tier works) is used when GEMINI_API_KEY is set; otherwise Claude.
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
-GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest")  # used when the main one is busy
+# Flash-Lite answers in 1-3 s; full Flash is often overloaded on the free tier (60 s timeouts, 503s), so it is
+# only the backup. GEMINI_THINKING: how much the model thinks before answering (minimal/low/medium/high, "" = model default).
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")  # used when the main one is busy
+GEMINI_THINKING = os.getenv("GEMINI_THINKING", "low")
+GEMINI_TIMEOUT = float(os.getenv("GEMINI_TIMEOUT", "20"))   # seconds per model before trying the next one
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 CLAUDE_EFFORT = os.getenv("CLAUDE_EFFORT", "medium")
 
@@ -47,5 +51,7 @@ OUTBREAK_MIN_CASES = 3
 
 # Dev: enables /dev/run-followups (send pending 2-day check-ins now)
 DEV_MODE = os.getenv("PASHUVAANI_DEV", "1") == "1"
+# Load the demo cases across India (app/demo.py) when a fresh database is created (Docker sets this to 1).
+DEMO_ON_FIRST_START = os.getenv("PASHUVAANI_DEMO", "0") == "1"
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
