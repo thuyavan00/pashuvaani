@@ -9,40 +9,49 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _env(name: str, default=None):
+    """An empty value counts as unset (docker-compose passes unset variables through as "")."""
+    value = os.getenv(name)
+    return default if value is None or value == "" else value
+
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.getenv("PASHUVAANI_DATA_DIR", BASE_DIR / "data"))
+DATA_DIR = Path(_env("PASHUVAANI_DATA_DIR", BASE_DIR / "data"))
 MEDIA_DIR = DATA_DIR / "media"
-DB_PATH = Path(os.getenv("PASHUVAANI_DB", DATA_DIR / "pashuvaani.db"))
+DB_PATH = Path(_env("PASHUVAANI_DB", DATA_DIR / "pashuvaani.db"))
 
 # Speech
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "")
-SARVAM_STT_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v4")      # detects the language itself
-SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
-SARVAM_TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh")        # a bulbul:v3 voice; see Sarvam's voice list
+SARVAM_API_KEY = _env("SARVAM_API_KEY", "")
+SARVAM_STT_MODEL = _env("SARVAM_STT_MODEL", "saaras:v4")      # detects the language itself
+SARVAM_TTS_MODEL = _env("SARVAM_TTS_MODEL", "bulbul:v3")
+SARVAM_TTS_SPEAKER = _env("SARVAM_TTS_SPEAKER", "shubh")        # a bulbul:v3 voice; see Sarvam's voice list
 # Fallback STT: an OpenAI-compatible Whisper endpoint (hosted, or self-hosted e.g. faster-whisper-server)
-WHISPER_URL = os.getenv("WHISPER_URL", "")
-WHISPER_API_KEY = os.getenv("WHISPER_API_KEY", "")
+WHISPER_URL = _env("WHISPER_URL", "")
+WHISPER_API_KEY = _env("WHISPER_API_KEY", "")
 # Fallback STT: Bhashini ULCA inference endpoint
-BHASHINI_URL = os.getenv("BHASHINI_INFERENCE_URL", "")
-BHASHINI_KEY = os.getenv("BHASHINI_API_KEY", "")
-BHASHINI_ASR_SERVICE_ID = os.getenv("BHASHINI_ASR_SERVICE_ID", "")
+BHASHINI_URL = _env("BHASHINI_INFERENCE_URL", "")
+BHASHINI_KEY = _env("BHASHINI_API_KEY", "")
+BHASHINI_ASR_SERVICE_ID = _env("BHASHINI_ASR_SERVICE_ID", "")
+# Speech-to-text: tried in this order, skipping any without a key
+STT_ORDER = [p.strip().lower() for p in _env("STT_ORDER", "gemini,sarvam,bhashini,whisper").split(",") if p.strip()]
 
 # LLM. Gemini (free tier works) is used when GEMINI_API_KEY is set; otherwise Claude.
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+GEMINI_API_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY", "")
 # Flash-Lite answers in 1-3 s; full Flash is often overloaded on the free tier (60 s timeouts, 503s), so it is
 # only the backup. GEMINI_THINKING: how much the model thinks before answering (minimal/low/medium/high, "" = model default).
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
-GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")  # used when the main one is busy
-GEMINI_THINKING = os.getenv("GEMINI_THINKING", "low")
-GEMINI_TIMEOUT = float(os.getenv("GEMINI_TIMEOUT", "20"))   # seconds per model before trying the next one
-CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
-CLAUDE_EFFORT = os.getenv("CLAUDE_EFFORT", "medium")
+GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-flash-lite-latest")
+GEMINI_FALLBACK_MODEL = _env("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")  # used when the main one is busy
+GEMINI_THINKING = _env("GEMINI_THINKING", "low")
+GEMINI_TIMEOUT = float(_env("GEMINI_TIMEOUT", "20"))   # seconds per model before trying the next one
+CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-opus-5-5")
+CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
 
 # Behaviour
-FOLLOWUP_DELAY_SECONDS = int(os.getenv("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
-CONVERSATION_TIMEOUT_SECONDS = int(os.getenv("CONVERSATION_TIMEOUT_SECONDS", str(24 * 3600)))
-MIN_AUDIO_SECONDS = float(os.getenv("MIN_AUDIO_SECONDS", "1.2"))
-MIN_STT_CONFIDENCE = float(os.getenv("MIN_STT_CONFIDENCE", "0.45"))
+FOLLOWUP_DELAY_SECONDS = int(_env("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
+CONVERSATION_TIMEOUT_SECONDS = int(_env("CONVERSATION_TIMEOUT_SECONDS", str(24 * 3600)))
+MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "1.2"))
+MIN_STT_CONFIDENCE = float(_env("MIN_STT_CONFIDENCE", "0.45"))
 MAX_FOLLOWUP_QUESTIONS = 2
 MAX_CONFIRM_ATTEMPTS = 2
 OUTBREAK_RADIUS_KM = 10.0
@@ -50,8 +59,8 @@ OUTBREAK_WINDOW_DAYS = 7
 OUTBREAK_MIN_CASES = 3
 
 # Dev: enables /dev/run-followups (send pending 2-day check-ins now)
-DEV_MODE = os.getenv("PASHUVAANI_DEV", "1") == "1"
+DEV_MODE = _env("PASHUVAANI_DEV", "1") == "1"
 # Load the demo cases across India (app/demo.py) when a fresh database is created (Docker sets this to 1).
-DEMO_ON_FIRST_START = os.getenv("PASHUVAANI_DEMO", "0") == "1"
+DEMO_ON_FIRST_START = _env("PASHUVAANI_DEMO", "0") == "1"
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)

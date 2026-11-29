@@ -969,14 +969,38 @@ function bindReply(c, refreshChat) {
     } else if (rec) {
       try { rec.stop(); } catch { /* already stopped */ }
     }
+    const typedBefore = input.value.trim();
     toggleRecording(mic, hint, async blob => {
       if (rec) await Promise.race([recDone, new Promise(r => setTimeout(r, 1500))]);
       rec = null;
       voice = blob;
       update();
-      hint.textContent = input.value.trim()
-        ? t("Check the words, change anything if needed, then tap Send to {name}.", { name: who })
-        : t("Voice note recorded. Tap Send; PashuVaani will write it down and translate it.");
+      // No words from the browser (Firefox has no speech recognition, or it heard nothing):
+      // let the server write it down, so the doctor can check the words before sending.
+      if (input.value.trim() === typedBefore) {
+        mic.classList.add("busy");
+        hint.textContent = t("Writing down what you said…");
+        try {
+          const fd = new FormData();
+          fd.append("audio", blob, blob.type.includes("ogg") ? "reply.ogg" : blob.type.includes("mp4") ? "reply.m4a" : "reply.webm");
+          fd.append("lang", UI || "");
+          const r = await api("/api/transcribe", { method: "POST", body: fd });
+          if (r.text) {
+            input.value = `${typedBefore ? `${typedBefore} ` : ""}${r.text}`.trim();
+            hint.textContent = t("Check the words, change anything if needed, then tap Send to {name}.", { name: who });
+          } else {
+            hint.textContent = t("Could not make out the words. Speak again, or type, then tap Send.");
+          }
+        } catch (err) {
+          console.error(err);
+          hint.textContent = String(err).startsWith("Error: 503")
+            ? t("Speech-to-text key not set (add GEMINI_API_KEY to .env). Type your reply, or tap Send to send the voice note as it is.")
+            : t("Could not write down the words. Type your reply, or tap Send to send the voice note as it is.");
+        }
+        finally { mic.classList.remove("busy"); update(); }
+      } else {
+        hint.textContent = t("Check the words, change anything if needed, then tap Send to {name}.", { name: who });
+      }
       input.focus();
     }, t("Listening… speak, then tap the mic again to stop"), 120);
   });
@@ -984,6 +1008,7 @@ function bindReply(c, refreshChat) {
   form.addEventListener("submit", async e => {
     e.preventDefault();
     if (recorder && recorder.state === "recording") return;   // stop the recording first
+    if (mic.classList.contains("busy")) return;                // still writing down the words, or sending
     const text = input.value.trim();
     if (!text && !voice) return;
     const fd = new FormData();
@@ -1385,8 +1410,11 @@ async function sendCommand({ blob, text }) {
   try {
     await applyResult(await api("/api/voice/command", { method: "POST", body: fd }));
   } catch (e) {
-    feedback("", t("Sorry, something went wrong. Please try again."));
-    speak(t("Sorry, something went wrong. Please try again."), UI);
+    const msg = String(e).startsWith("Error: 503")
+      ? t("Voice commands need a speech-to-text key (GEMINI_API_KEY in .env), which is not set. Type the command instead.")
+      : t("Sorry, something went wrong. Please try again.");
+    feedback("", msg);
+    speak(msg, UI);
     console.error(e);
   } finally {
     $("#mic")?.classList.remove("busy");

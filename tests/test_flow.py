@@ -301,7 +301,7 @@ def test_gemini_hears_the_voice_note_and_detects_language(monkeypatch, tmp_path)
     from app import gemini, speech
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
 
-    async def fake_transcribe(path):
+    async def fake_transcribe(path, lang_hint=None):
         return {"transcript": "என் மாடு இரண்டு நாளாக சாப்பிடவில்லை", "language_code": "ta", "clear": True}
     monkeypatch.setattr(gemini, "transcribe", fake_transcribe)
 

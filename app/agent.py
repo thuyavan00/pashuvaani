@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import logging
 import mimetypes
 from pathlib import Path
@@ -221,6 +222,8 @@ _client: anthropic.AsyncAnthropic | None = None
 def client() -> anthropic.AsyncAnthropic:
     global _client
     if _client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise AgentError("AI key not set (add GEMINI_API_KEY or ANTHROPIC_API_KEY to .env)")
         _client = anthropic.AsyncAnthropic()
     return _client
 
@@ -439,14 +442,17 @@ async def doctor_reply_for_farmer(text: str, farmer_lang: str) -> DoctorReply:
                 await gemini.generate_json(DOCTOR_REPLY_SYSTEM, [{"text": prompt}], DOCTOR_REPLY_SCHEMA))
         except (gemini.GeminiError, ValidationError) as e:
             raise AgentError(f"gemini: {e}") from e
-    resp = await client().messages.create(
-        model=config.CLAUDE_MODEL, max_tokens=4000,
-        system=DOCTOR_REPLY_SYSTEM,
-        output_config={"format": {"type": "json_schema", "schema": {**DOCTOR_REPLY_SCHEMA, "additionalProperties": False}}},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    body = next((b.text for b in resp.content if b.type == "text"), "")
-    return DoctorReply.model_validate(json.loads(body))
+    try:
+        resp = await client().messages.create(
+            model=config.CLAUDE_MODEL, max_tokens=4000,
+            system=DOCTOR_REPLY_SYSTEM,
+            output_config={"format": {"type": "json_schema", "schema": {**DOCTOR_REPLY_SCHEMA, "additionalProperties": False}}},
+            messages=[{"role": "user", "content": prompt}],
+        )
+        body = next((b.text for b in resp.content if b.type == "text"), "")
+        return DoctorReply.model_validate(json.loads(body))
+    except (anthropic.APIError, json.JSONDecodeError, ValidationError) as e:
+        raise AgentError(f"doctor reply: {e}") from e
 
 
 # ---------------- animal names in English letters, and an animal's history ----------------

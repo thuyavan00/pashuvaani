@@ -507,6 +507,21 @@ async def api_voice_command(audio: UploadFile | None = File(None), text: str = F
     return result
 
 
+@router.post("/transcribe")
+async def api_transcribe(audio: UploadFile = File(...), lang: str = Form("")):
+    """Speech to text only, so the speaker can check and edit the words before anything is sent."""
+    raw = config.MEDIA_DIR / "web" / f"{uuid.uuid4().hex}{Path(audio.filename or 'a.webm').suffix or '.webm'}"
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_bytes(await audio.read())
+    try:
+        tr = await speech.transcribe(raw, lang or None)
+    except speech.STTError as e:
+        raise HTTPException(503, f"speech-to-text unavailable: {e}")
+    finally:
+        raw.unlink(missing_ok=True)
+    return {"text": tr.text, "language": tr.language}
+
+
 media_router = APIRouter()
 
 
