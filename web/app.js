@@ -5,18 +5,54 @@ const $ = (s, el = document) => el.querySelector(s);
 const app = $("#app");
 const player = $("#player");
 const LANG_BCP47 = { hi: "hi-IN", bho: "hi-IN", mr: "mr-IN", kn: "kn-IN", ta: "ta-IN", te: "te-IN", bn: "bn-IN", or: "or-IN", en: "en-IN" };
-const hospLabel = d => (d.name && d.name !== d.doctor_name ? d.name : "Veterinary doctor");
-const LANG_NAME = { hi: "Hindi", bho: "Bhojpuri", mr: "Marathi", kn: "Kannada", ta: "Tamil", te: "Telugu", bn: "Bengali", or: "Odia", en: "English" };
-const URG = { red: "Emergency", yellow: "Vet within 24 h", green: "Home care" };
+
+/* ---------- interface language: one per role (farmer: Tamil, doctor and district: English by default).
+   Every visible string goes through t(); translations live in /static/i18n/<lang>.json. N() only marks a
+   string for translation (used in lookup tables, translated where it is shown). */
+const N = s => s;
+let UI = "en";
+const DICT = {};
+const ROLE_DEFAULT_LANG = { farmer: "ta", doctor: "en", district: "en" };
+const UI_LANGS = { en: "English", ta: "தமிழ்", hi: "हिन्दी", bho: "भोजपुरी", mr: "मराठी", kn: "ಕನ್ನಡ", te: "తెలుగు", bn: "বাংলা", or: "ଓଡ଼ିଆ" };
+function t(str, vars) {
+  let out = (UI !== "en" && DICT[UI] && DICT[UI][str]) || str;
+  if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  return out;
+}
+const roleLang = role => {
+  let v = null;
+  try { v = localStorage.getItem(`pv-ui-${role}`); } catch { /* private mode */ }
+  return UI_LANGS[v] ? v : ROLE_DEFAULT_LANG[role] || "en";
+};
+async function useLang(lang) {
+  UI = UI_LANGS[lang] ? lang : "en";
+  document.documentElement.lang = UI;
+  if (UI !== "en" && !DICT[UI]) {
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=24`)).json(); } catch { DICT[UI] = {}; }
+  }
+}
+const locale = () => LANG_BCP47[UI] || "en-IN";
+const roleOf = hash => {
+  const p0 = hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+  return p0.startsWith("farmer") ? "farmer" : p0.startsWith("doctor") ? "doctor" : p0 === "district" ? "district" : null;
+};
+const english = () => UI === "en";
+
+const hospLabel = d => (d.name && d.name !== d.doctor_name ? d.name : t("Veterinary doctor"));
+const LANG_NAME = { hi: N("Hindi"), bho: N("Bhojpuri"), mr: N("Marathi"), kn: N("Kannada"), ta: N("Tamil"), te: N("Telugu"), bn: N("Bengali"), or: N("Odia"), en: N("English") };
+const langName = code => (LANG_NAME[code] ? t(LANG_NAME[code]) : "");
+const URG = { red: N("Emergency"), yellow: N("Vet within 24 h"), green: N("Home care") };
 const STATUS = {
-  gathering: "Talking to farmer", confirming: "Confirming facts", advised: "Advised", escalated: "Needs a vet",
-  followup_sent: "Check-in sent", followup_same: "No better", worse: "Got worse", resolved: "Recovered", closed: "Closed",
+  gathering: N("Talking to farmer"), confirming: N("Confirming facts"), advised: N("Advised"), escalated: N("Needs a vet"),
+  followup_sent: N("Check-in sent"), followup_same: N("No better"), worse: N("Got worse"), resolved: N("Recovered"), closed: N("Closed"),
+  info: N("Message"),
 };
 const OPEN = new Set(["gathering", "confirming", "advised", "escalated", "followup_sent", "followup_same", "worse"]);
-const DISEASE = { fmd: "Foot-and-mouth", lumpy_skin: "Lumpy skin", bird_flu: "Bird flu", ppr: "PPR", anthrax: "Anthrax" };
-const SPECIES = { cow: ["🐄", "Cow", "Cows"], buffalo: ["🐃", "Buffalo", "Buffaloes"], goat: ["🐐", "Goat", "Goats"], sheep: ["🐑", "Sheep", "Sheep"],
-  pig: ["🐖", "Pig", "Pigs"], poultry: ["🐔", "Hen", "Poultry"], other: ["🐾", "Animal", "Animals"], unknown: ["🐾", "Animal", "Animals"] };
-const KIND = { audio: ["mic", "Voice note"], text: ["message", "Text"], image: ["image", "Photo"], location: ["pin", "Location"] };
+const DISEASE = { fmd: N("Foot-and-mouth"), lumpy_skin: N("Lumpy skin"), bird_flu: N("Bird flu"), ppr: N("PPR"), anthrax: N("Anthrax") };
+const disease = k => (DISEASE[k] ? t(DISEASE[k]) : k || "");
+const SPECIES = { cow: ["🐄", N("Cow"), N("Cows")], buffalo: ["🐃", N("Buffalo"), N("Buffaloes")], goat: ["🐐", N("Goat"), N("Goats")], sheep: ["🐑", N("Sheep"), N("Sheep")],
+  pig: ["🐖", N("Pig"), N("Pigs")], poultry: ["🐔", N("Hen"), N("Poultry")], other: ["🐾", N("Animal"), N("Animals")], unknown: ["🐾", N("Animal"), N("Animals")] };
+const KIND = { audio: ["mic", N("Voice note")], text: ["message", N("Text")], image: ["image", N("Photo")], location: ["pin", N("Location")] };
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
@@ -56,16 +92,16 @@ function esc(v) {
 }
 function ago(ts) {
   const s = Date.now() / 1000 - ts;
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 3600) return t("{n} min ago", { n: Math.max(1, Math.round(s / 60)) });
+  if (s < 86400) return t("{n} h ago", { n: Math.round(s / 3600) });
   const d = Math.round(s / 86400);
-  return d === 1 ? "yesterday" : `${d} days ago`;
+  return d === 1 ? t("yesterday") : t("{n} days ago", { n: d });
 }
-const fmtDate = ts => new Date(ts * 1000).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
-const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+const fmtDate = ts => new Date(ts * 1000).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" });
+const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 const firstName = n => (n || "").split(" ")[0];
 const initials = n => (n || "?").replace(/^Dr\.?\s*/, "").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-const sp = s => SPECIES[s] || SPECIES.other;
+const sp = s => { const x = SPECIES[s] || SPECIES.other; return [x[0], t(x[1]), t(x[2])]; };
 const tel = p => p ? `tel:${p.replace(/\s+/g, "")}` : null;
 
 async function api(path, opts) {
@@ -85,12 +121,13 @@ function shell({ who, nav, active, main, side, bare, extra, pageClass }) {
       <a class="brand" href="#/"><span class="logo">🐄</span> PashuVaani</a>
       ${who ? `<div class="who"><div class="initials" style="width:38px;height:38px;font-size:13px">${esc(initials(who.name))}</div>
         <div><b>${esc(who.name)}</b><span>${esc(who.role)}</span></div></div>` : ""}
-      <nav class="nav" aria-label="Sections">
+      <nav class="nav" aria-label="${esc(t("Sections"))}">
         ${nav.map(n => `<a href="${n.href}" class="${n.key === active ? "active" : ""}" ${n.key === active ? 'aria-current="page"' : ""}>
           ${icon(n.icon)}<span>${esc(n.label)}</span>${n.count ? `<span class="count">${n.count}</span>` : ""}</a>`).join("")}
       </nav>
       ${extra || '<div class="spacer"></div>'}
-      <a class="btn switch" href="#/">${icon("swap")} Switch role</a>
+      ${langPicker()}
+      <a class="btn switch" href="#/">${icon("swap")} ${esc(t("Switch role"))}</a>
     </aside>
     <main id="view" tabindex="-1">
       <div class="page ${side ? "" : "single"} ${pageClass ? `${pageClass}-page` : ""}">
@@ -100,35 +137,60 @@ function shell({ who, nav, active, main, side, bare, extra, pageClass }) {
     </main>`;
 }
 
-function badge(u) { return u ? `<span class="badge ${esc(u)}"><span class="dot ${esc(u)}"></span>${esc(URG[u] || u)}</span>` : `<span class="badge">Not triaged yet</span>`; }
+function langPicker() {
+  const role = roleOf(location.hash);
+  if (!role) return "";
+  return `<label class="lang-pick">🌐 <span>${esc(t("Language"))}</span>
+    <select id="ui-lang" aria-label="${esc(t("Language"))}">${Object.entries(UI_LANGS).map(([k, v]) =>
+      `<option value="${k}" ${k === UI ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+}
+function bindLangPicker() {
+  $("#ui-lang")?.addEventListener("change", e => {
+    const role = roleOf(location.hash);
+    try { localStorage.setItem(`pv-ui-${role}`, e.target.value); } catch { /* private mode */ }
+    route();
+  });
+}
+
+const urg = u => (URG[u] ? t(URG[u]) : u || "");
+const statusLabel = st => (STATUS[st] ? t(STATUS[st]) : st || "");
+// A case's problem in the reader's language: English for English readers, else the farmer's words when we have them.
+const conditionOf = c => (english() ? c.condition_en || c.condition_local : c.condition_local || c.condition_en) || t("Being assessed…");
+
+function badge(u) { return u ? `<span class="badge ${esc(u)}"><span class="dot ${esc(u)}"></span>${esc(urg(u))}</span>` : `<span class="badge">${esc(t("Not triaged yet"))}</span>`; }
+
+// An animal's name for the reader: English letters for English readers ("Celestine"), else as the farmer said it.
+const nameOf = (name, nameEn) => (english() ? nameEn || name : name || nameEn) || "";
+const animalTitle = a => nameOf(a.name, a.name_en) || `${a.count} ${a.count === 1 ? sp(a.species)[1] : sp(a.species)[2]}`;
 
 function animalLabel(c) {
   const s = sp(c.species);
-  return c.animal_name ? `${c.animal_name} (${s[1].toLowerCase()})` : (c.animals_affected > 1 ? `${c.animals_affected} ${s[2].toLowerCase()}` : s[1]);
+  const name = nameOf(c.animal_name, c.animal_name_en);
+  return name ? `${name} (${s[1].toLocaleLowerCase()})` : (c.animals_affected > 1 ? `${c.animals_affected} ${s[2].toLocaleLowerCase()}` : s[1]);
 }
 
 function caseCard(c, href, { showFarmer = true, call = true } = {}) {
   return `<article class="case ${esc(c.urgency || "")}">
     <div class="av" aria-hidden="true">${sp(c.species)[0]}</div>
     <div>
-      <a class="stretch" href="${href}"><div class="t">${esc(c.condition_en || "Being assessed…")}</div></a>
-      <div class="m">${showFarmer ? `${esc(c.farmer_name || "New farmer")} · ` : ""}${esc(animalLabel(c))} · ${esc(c.village || c.district || "")} · ${ago(c.created_at)}</div>
+      <a class="stretch" href="${href}"><div class="t">${esc(conditionOf(c))}</div></a>
+      <div class="m">${showFarmer ? `${esc(c.farmer_name || t("New farmer"))} · ` : ""}${esc(animalLabel(c))} · ${esc(c.village || c.district || "")} · ${ago(c.created_at)}</div>
       <div class="badges">
         ${badge(c.urgency)}
-        <span class="badge">${esc(STATUS[c.status] || c.status)}</span>
-        ${c.reportable_disease ? `<span class="badge alert">${icon("alert")} ${esc(DISEASE[c.reportable_disease] || c.reportable_disease)}</span>` : ""}
-        ${c.needs_human ? `<span class="badge red">Call the farmer</span>` : ""}
+        <span class="badge">${esc(statusLabel(c.status))}</span>
+        ${c.reportable_disease ? `<span class="badge alert">${icon("alert")} ${esc(disease(c.reportable_disease))}</span>` : ""}
+        ${c.needs_human ? `<span class="badge red">${esc(t("Call the farmer"))}</span>` : ""}
       </div>
     </div>
     <div class="actions">
-      ${call && c.farmer_phone ? `<a class="btn call icon-only" href="${tel(c.farmer_phone)}" aria-label="Call ${esc(c.farmer_name)}">${icon("phone")}</a>` : ""}
-      <a class="btn icon-only" href="${href}" aria-label="Open case">${icon("right")}</a>
+      ${call && c.farmer_phone ? `<a class="btn call icon-only" href="${tel(c.farmer_phone)}" aria-label="${esc(t("Call {name}", { name: c.farmer_name }))}">${icon("phone")}</a>` : ""}
+      <a class="btn icon-only" href="${href}" aria-label="${esc(t("Open case"))}">${icon("right")}</a>
     </div>
   </article>`;
 }
 
 function messageLog(messages, { perspective = "staff", farmerName = "Farmer", caseHref } = {}) {
-  if (!messages.length) return `<div class="empty">No messages yet.</div>`;
+  if (!messages.length) return `<div class="empty">${esc(t("No messages yet."))}</div>`;
   const sorted = messages.slice().sort((a, b) => b.created_at - a.created_at);
   let day = "";
   return sorted.map(m => {
@@ -137,25 +199,27 @@ function messageLog(messages, { perspective = "staff", farmerName = "Farmer", ca
     day = d;
     const isIn = m.direction === "in";
     const [ic, kindLabel] = KIND[m.kind] || KIND.text;
-    const who = isIn ? (perspective === "farmer" ? "You sent" : farmerName) : (m.sender === "doctor" ? "🩺 Doctor replied" : "PashuVaani replied");
+    const who = isIn ? (perspective === "farmer" ? t("You sent") : farmerName) : (m.sender === "doctor" ? `🩺 ${t("Doctor replied")}` : t("PashuVaani replied"));
     let body = "";
-    if (m.kind === "image" && m.media_url) body += `<img class="photo" src="${esc(m.media_url)}" alt="Photo sent by farmer" loading="lazy">`;
+    if (m.kind === "image" && m.media_url) body += `<img class="photo" src="${esc(m.media_url)}" alt="${esc(t("Photo sent by farmer"))}" loading="lazy">`;
     else if (m.kind === "audio" && m.media_url) body += `<audio controls preload="none" src="${esc(m.media_url)}"></audio>`;
     if (m.kind === "location" && m.transcript) {
       const [lat, lon] = m.transcript.split(",").map(Number);
-      body += `<div class="tr">Shared location · <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=13/${lat}/${lon}" target="_blank" rel="noopener" style="text-decoration:underline">view on map</a></div>`;
+      body += `<div class="tr">${esc(t("Shared location"))} · <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=13/${lat}/${lon}" target="_blank" rel="noopener" style="text-decoration:underline">${esc(t("view on map"))}</a></div>`;
+    } else if (perspective !== "farmer" && english() && (m.translation_en || m.transcript)) {   // staff reading English
+      body += `<div class="tr">${esc(m.translation_en || m.transcript)}</div>`;
     } else if (m.transcript) {
       body += `<div class="tr" lang="${esc(LANG_BCP47[m.language] || "")}">${esc(m.transcript)}</div>`;
+      if (perspective !== "farmer" && m.translation_en && m.translation_en !== m.transcript) body += `<div class="en">English: ${esc(m.translation_en)}</div>`;
     }
-    if (m.translation_en) body += `<div class="en">English: ${esc(m.translation_en)}</div>`;
-    if (!m.media_url && m.transcript && m.kind !== "location") body += `<button class="btn" style="min-height:32px;margin-top:8px;font-size:13px" data-speak="${m.id}">▶ Read aloud</button>`;
+    if (!m.media_url && m.transcript && m.kind !== "location") body += `<button class="btn" style="min-height:32px;margin-top:8px;font-size:13px" data-speak="${m.id}">▶ ${esc(t("Read aloud"))}</button>`;
     return `${head}<div class="msg ${isIn ? "in" : "out"}" id="msg-${m.id}" data-dir="${isIn ? "in" : "out"}" data-kind="${esc(m.kind)}">
       <div class="ic">${icon(isIn ? ic : "send")}</div>
       <div class="bubble">
-        <div class="head"><b>${esc(who)}</b><span>${esc(kindLabel)}</span><span>· ${fmtTime(m.created_at)}</span>
-          ${m.language ? `<span>· ${esc(LANG_NAME[m.language] || m.language)}</span>` : ""}
-          ${isIn && m.stt_confidence != null ? `<span>· heard ${Math.round(m.stt_confidence * 100)}%</span>` : ""}
-          ${m.case_id && caseHref ? `<a class="badge accent" href="${caseHref(m.case_id)}">Case #${m.case_id}</a>` : ""}</div>
+        <div class="head"><b>${esc(who)}</b><span>${esc(t(kindLabel))}</span><span>· ${fmtTime(m.created_at)}</span>
+          ${m.language ? `<span>· ${esc(langName(m.language) || m.language)}</span>` : ""}
+          ${isIn && m.stt_confidence != null ? `<span>· ${esc(t("heard {n}%", { n: Math.round(m.stt_confidence * 100) }))}</span>` : ""}
+          ${m.case_id && caseHref ? `<a class="badge accent" href="${caseHref(m.case_id)}">${esc(t("Case #{n}", { n: m.case_id }))}</a>` : ""}</div>
         ${body}
       </div>
     </div>`;
@@ -166,7 +230,8 @@ function bindLog(messages) {
   const byId = Object.fromEntries(messages.map(m => [m.id, m]));
   app.querySelectorAll("[data-speak]").forEach(b => b.addEventListener("click", () => {
     const m = byId[b.dataset.speak];
-    speak(m.transcript, m.language);
+    if (!english() || !m.translation_en || location.hash.startsWith("#/farmer")) speak(m.transcript, m.language);
+    else speak(m.translation_en, "en");
   }));
   app.querySelectorAll("[data-logfilter]").forEach(ch => ch.addEventListener("click", () => {
     app.querySelectorAll("[data-logfilter]").forEach(c => c.setAttribute("aria-pressed", String(c === ch)));
@@ -183,21 +248,21 @@ function bindLog(messages) {
 }
 
 const logFilters = (perspective) => `<div class="chips">
-  <button class="chip" data-logfilter="all" aria-pressed="true">All</button>
-  <button class="chip" data-logfilter="in" aria-pressed="false">${perspective === "farmer" ? "Sent by me" : "Sent by farmer"}</button>
-  <button class="chip" data-logfilter="out" aria-pressed="false">Replies</button>
-  <button class="chip" data-logfilter="audio" aria-pressed="false">Voice notes</button>
-  <button class="chip" data-logfilter="image" aria-pressed="false">Photos</button>
-  <button class="chip" data-logfilter="location" aria-pressed="false">Locations</button>
+  <button class="chip" data-logfilter="all" aria-pressed="true">${esc(t("All"))}</button>
+  <button class="chip" data-logfilter="in" aria-pressed="false">${esc(perspective === "farmer" ? t("Sent by me") : t("Sent by farmer"))}</button>
+  <button class="chip" data-logfilter="out" aria-pressed="false">${esc(t("Replies"))}</button>
+  <button class="chip" data-logfilter="audio" aria-pressed="false">${esc(t("Voice notes"))}</button>
+  <button class="chip" data-logfilter="image" aria-pressed="false">${esc(t("Photos"))}</button>
+  <button class="chip" data-logfilter="location" aria-pressed="false">${esc(t("Locations"))}</button>
 </div>`;
 
 function herdTiles(animals, hrefFor) {
-  if (!animals.length) return `<div class="empty">No animals recorded yet. They are added when the farmer names an animal or says how many they have.</div>`;
+  if (!animals.length) return `<div class="empty">${esc(t("No animals recorded yet. They are added when the farmer names an animal or says how many they have."))}</div>`;
   return `<div class="tiles">${animals.map(a => {
     const s = sp(a.species);
-    const health = a.last_urgency && a.last_status && OPEN.has(a.last_status) ? `<span class="dot ${esc(a.last_urgency)}"></span> under care` : "healthy";
-    const inner = `<span class="em">${s[0]}</span><b>${esc(a.name || `${a.count} ${a.count === 1 ? s[1] : s[2]}`)}</b><span>${a.name ? esc(s[1]) : "unnamed"} · ${health}</span>`;
-    return a.last_case_id && hrefFor ? `<a class="tile" href="${hrefFor(a.last_case_id)}">${inner}</a>` : `<div class="tile">${inner}</div>`;
+    const health = a.last_urgency && a.last_status && OPEN.has(a.last_status) ? `<span class="dot ${esc(a.last_urgency)}"></span> ${esc(t("under care"))}` : esc(t("healthy"));
+    const inner = `<span class="em">${s[0]}</span><b>${esc(animalTitle(a))}</b><span>${a.name ? esc(s[1]) : esc(t("unnamed"))} · ${health}</span>`;
+    return hrefFor ? `<a class="tile" href="${hrefFor(a)}">${inner}</a>` : `<div class="tile">${inner}</div>`;
   }).join("")}</div>`;
 }
 
@@ -205,12 +270,12 @@ const herdTotal = animals => animals.reduce((n, a) => n + (a.count || 1), 0);
 
 function commandBox(hint) {
   return `<div>
-    <h2 style="margin-bottom:12px">Ask PashuVaani</h2>
+    <h2 style="margin-bottom:12px">${esc(t("Ask PashuVaani"))}</h2>
     <form class="cmd" id="cmd-form" autocomplete="off">
-      <input name="q" placeholder="Type or tap the mic…" aria-label="Type a command">
-      <button type="button" class="mic" id="mic" aria-label="Tap and speak a command" aria-pressed="false">${icon("mic")}</button>
+      <input name="q" placeholder="${esc(t("Type or tap the mic…"))}" aria-label="${esc(t("Type a command"))}">
+      <button type="button" class="mic" id="mic" aria-label="${esc(t("Tap and speak a command"))}" aria-pressed="false">${icon("mic")}</button>
     </form>
-    <div class="hint" id="mic-hint">${esc(hint)}</div>
+    <div class="hint" id="mic-hint">${esc(t(hint))}</div>
   </div>`;
 }
 
@@ -218,9 +283,9 @@ function commandBox(hint) {
    the chat fills the screen, and the mic + text box sit at the bottom so the farmer just keeps talking. */
 
 const STAGE_HINT = {
-  gathering: "PashuVaani asked you a question. Tap the mic and answer.",
-  confirming: "Is that right? Tap the mic and say yes, or tell what is wrong.",
-  followup: "How is your animal now? Tap the mic and tell PashuVaani.",
+  gathering: N("PashuVaani asked you a question. Tap the mic and answer."),
+  confirming: N("Is that right? Tap the mic and say yes, or tell what is wrong."),
+  followup: N("How is your animal now? Tap the mic and tell PashuVaani."),
 };
 let talkState = { farmerId: null, note: "" };
 let status = null;
@@ -231,9 +296,11 @@ async function getStatus() {
 }
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // The browser's live captions need a language up front; use the one PashuVaani last detected for this
-// farmer, else the device language. The server (Sarvam/Gemini) detects the language itself from the recording.
+// farmer, else the interface language, else the device language. The server (Sarvam/Gemini) detects the
+// language itself from the recording.
 function srLang(f) {
   if (LANG_BCP47[f.language]) return LANG_BCP47[f.language];
+  if (UI !== "en") return LANG_BCP47[UI];
   const nav = (navigator.language || "").toLowerCase();
   const hit = Object.values(LANG_BCP47).find(t => t.toLowerCase() === nav || t.slice(0, 2) === nav.slice(0, 2));
   return hit || "en-IN";
@@ -256,58 +323,58 @@ const lastActivity = (f, c) => Math.max(c.updated_at || c.created_at, ...caseMes
 function sessionTitle(f, c) {
   if (c.condition_local) return c.condition_local;
   const first = caseMessages(f, c.id).find(m => m.direction === "in" && m.transcript && m.kind !== "location");
-  const t = first ? first.transcript : (c.condition_en || "New conversation");
-  return t.length > 60 ? `${t.slice(0, 58)}…` : t;
+  const s = first ? first.transcript : (c.condition_en || t("New conversation"));
+  return s.length > 60 ? `${s.slice(0, 58)}…` : s;
 }
 
 function sessionsList(f, currentId) {
   const base = `#/farmer/${f.id}`;
   const cases = f.cases.slice().sort((a, b) => lastActivity(f, b) - lastActivity(f, a));
   return `<div class="sessions">
-    <a class="btn new-chat" href="${base}/new">${icon("plus")} New conversation</a>
-    <div class="sessions-label">Conversations</div>
+    <a class="btn new-chat" href="${base}/new">${icon("plus")} ${esc(t("New conversation"))}</a>
+    <div class="sessions-label">${esc(t("Conversations"))}</div>
     ${cases.map(c => `<a class="session ${c.id === currentId ? "active" : ""}" href="${base}/c/${c.id}" ${c.id === currentId ? 'aria-current="page"' : ""}>
       <span class="dot ${esc(c.urgency || "")}"></span>
       <span class="s-body"><b lang="${esc(LANG_BCP47[c.language] || "")}">${esc(sessionTitle(f, c))}</b>
-        <span>${c.id === f.active_case_id ? "Ongoing · " : ""}${ago(lastActivity(f, c))}</span></span></a>`).join("")
-      || `<div class="tiny" style="padding:6px 12px">No conversations yet.</div>`}
+        <span>${c.id === f.active_case_id ? `${esc(t("Ongoing"))} · ` : ""}${ago(lastActivity(f, c))}</span></span></a>`).join("")
+      || `<div class="tiny" style="padding:6px 12px">${esc(t("No conversations yet."))}</div>`}
   </div>`;
 }
 
 // perspective "farmer": the farmer's own chat (farmer on the right). "doctor": the doctor's case view
 // (the doctor's replies on the right, the farmer and PashuVaani on the left, with English under each).
 function bubbles(msgs, { perspective = "farmer", farmerName = "Farmer", doctorName = "Doctor", english = false } = {}) {
+  farmerName = farmerName || t("Farmer");
   return msgs.map(m => {
     const who = m.direction === "in" ? "farmer" : (m.sender === "doctor" ? "doctor" : "pv");
     const right = perspective === "farmer" ? who === "farmer" : who === "doctor";
     const cls = right ? "me" : who === "doctor" ? "dr" : who === "farmer" ? "pv farmer" : "pv";
     const lang = esc(LANG_BCP47[m.language] || "");
     let body = "";
-    if (m.kind === "image" && m.media_url) body += `<img class="photo" src="${esc(m.media_url)}" alt="Photo from the farmer" loading="lazy">`;
-    if (m.kind === "location") body += `<div>📍 Location shared</div>`;
+    if (m.kind === "image" && m.media_url) body += `<img class="photo" src="${esc(m.media_url)}" alt="${esc(t("Photo from the farmer"))}" loading="lazy">`;
+    if (m.kind === "location") body += `<div>📍 ${esc(t("Location shared"))}</div>`;
     else if (perspective === "doctor") {
       const en = (m.translation_en || "").trim(), orig = (m.transcript || "").trim();
       if (english || who === "doctor") {          // the doctor reads English (his own replies: what he said)
-        const t = en || orig;
-        body += t ? `<div ${en ? "" : `lang="${lang}"`}>${esc(t)}</div>` : `<div class="muted">🎙️ Voice note</div>`;
-        if (!english && who === "doctor" && orig && orig !== en) body += `<div class="en" lang="${lang}">Sent as: ${esc(orig)}</div>`;
+        const txt = en || orig;
+        body += txt ? `<div ${en ? "" : `lang="${lang}"`}>${esc(txt)}</div>` : `<div class="muted">🎙️ ${esc(t("Voice note"))}</div>`;
       } else {
-        body += orig ? `<div lang="${lang}">${esc(orig)}</div>` : (m.kind === "audio" ? `<div class="muted">🎙️ Voice note</div>` : "");
+        body += orig ? `<div lang="${lang}">${esc(orig)}</div>` : (m.kind === "audio" ? `<div class="muted">🎙️ ${esc(t("Voice note"))}</div>` : "");
         if (en && en !== orig) body += `<div class="en">English: ${esc(en)}</div>`;
       }
     } else if (m.transcript) {
       body += `<div lang="${lang}">${esc(m.transcript)}</div>`;
       if (perspective === "doctor" && m.translation_en && m.translation_en !== m.transcript) body += `<div class="en">English: ${esc(m.translation_en)}</div>`;
-    } else if (m.kind === "audio") body += `<div class="muted">🎙️ Voice note${who === "farmer" ? " (not understood)" : ""}</div>`;
-    const label = who === "farmer" ? (perspective === "farmer" ? (m.kind === "audio" ? "🎙️ You said" : "You") : (m.kind === "audio" ? `🎙️ ${farmerName}` : farmerName))
-      : who === "doctor" ? (perspective === "doctor" ? "You, to the farmer" : `🩺 ${doctorName}`) : "PashuVaani";
+    } else if (m.kind === "audio") body += `<div class="muted">🎙️ ${esc(who === "farmer" ? t("Voice note (not understood)") : t("Voice note"))}</div>`;
+    const label = who === "farmer" ? (perspective === "farmer" ? (m.kind === "audio" ? `🎙️ ${t("You said")}` : t("You")) : (m.kind === "audio" ? `🎙️ ${farmerName}` : farmerName))
+      : who === "doctor" ? (perspective === "doctor" ? t("You, to the farmer") : `🩺 ${doctorName}`) : "PashuVaani";
     const buttons = [];
-    if (m.media_url && m.kind === "audio") buttons.push(`<button class="play" data-play="${m.id}" aria-label="Play the voice note">${icon("pulse")} ${who === "doctor" ? "Doctor's voice" : "Play"}</button>`);
-    else if (who === "pv" && m.transcript) buttons.push(`<button class="play" data-play="${m.id}" aria-label="Play">${icon("pulse")} Play</button>`);
-    if (who === "doctor" && m.transcript) buttons.push(`<button class="play" data-tts="${m.id}" aria-label="Listen in the farmer's language">🔊 ${esc(LANG_NAME[m.language] || "Listen")}</button>`);
-    if (perspective === "doctor" && english && m.translation_en && who !== "doctor") buttons.push(`<button class="play" data-say-en="${m.id}" aria-label="Listen in English">🔊 English</button>`);
+    if (m.media_url && m.kind === "audio") buttons.push(`<button class="play" data-play="${m.id}" aria-label="${esc(t("Play the voice note"))}">${icon("pulse")} ${esc(who === "doctor" ? t("Doctor's voice") : t("Play"))}</button>`);
+    else if (who === "pv" && m.transcript) buttons.push(`<button class="play" data-play="${m.id}" aria-label="${esc(t("Play"))}">${icon("pulse")} ${esc(t("Play"))}</button>`);
+    if (who === "doctor" && m.transcript) buttons.push(`<button class="play" data-tts="${m.id}" aria-label="${esc(t("Listen in the farmer's language"))}">🔊 ${esc(langName(m.language) || t("Listen"))}</button>`);
+    if (perspective === "doctor" && english && m.translation_en && who !== "doctor") buttons.push(`<button class="play" data-say-en="${m.id}" aria-label="${esc(t("Listen"))}">🔊 ${esc(t("Listen"))}</button>`);
     const receipt = perspective === "doctor" && who === "doctor"
-      ? `<div class="receipt ${m.read_at ? "seen" : ""}">${m.read_at ? `✓✓ Seen by ${esc(farmerName)} · ${fmtTime(m.read_at)}` : `✓ Sent to ${esc(farmerName)}`}</div>` : "";
+      ? `<div class="receipt ${m.read_at ? "seen" : ""}">${m.read_at ? `✓✓ ${esc(t("Seen by {name}", { name: farmerName }))} · ${fmtTime(m.read_at)}` : `✓ ${esc(t("Sent to {name}", { name: farmerName }))}`}</div>` : "";
     return `<div class="bub ${cls}" id="msg-${m.id}">
       ${body}
       <div class="meta">${esc(label)} · ${fmtTime(m.created_at)} ${buttons.join("")}</div>
@@ -360,10 +427,10 @@ async function showReplyNotice(f, current) {
   el.className = "notice";
   el.setAttribute("role", "status");
   el.innerHTML = `<div class="notice-ic">🩺</div>
-    <div class="grow"><b>New reply from ${esc(myVet(f).name)}</b>
+    <div class="grow"><b>${esc(t("New reply from {name}", { name: myVet(f).name }))}</b>
       <div lang="${esc(LANG_BCP47[n.language] || "")}">${esc(n.phrase)}</div></div>
-    <button class="btn dark" data-listen>${icon("pulse")} Listen</button>
-    ${latest.case_id && latest.case_id !== current ? `<a class="btn" data-open href="${base}/c/${latest.case_id}">Open</a>` : ""}`;
+    <button class="btn dark" data-listen>${icon("pulse")} ${esc(t("Listen"))}</button>
+    ${latest.case_id && latest.case_id !== current ? `<a class="btn" data-open href="${base}/c/${latest.case_id}">${esc(t("Open"))}</a>` : ""}`;
   app.querySelector(".main-col")?.prepend(el);
   el.querySelector("[data-listen]").addEventListener("click", async () => {
     await seen();
@@ -403,31 +470,31 @@ async function renderFarmerChat(fid, caseId) {
   const live = !current || current === f.active_case_id;
   const msgs = current ? caseMessages(f, current) : [];
   const note = talkState.farmerId === f.id ? talkState.note : "";
-  const hint = (live && f.stage && STAGE_HINT[f.stage]) || "Tap the mic and speak in any language";
-  const warn = !st.ai ? "PashuVaani's AI is not connected yet (add GEMINI_API_KEY to .env), so it cannot understand messages." : "";
+  const hint = t((live && f.stage && STAGE_HINT[f.stage]) || N("Tap the mic and speak in any language"));
+  const warn = !st.ai ? t("PashuVaani's AI is not connected yet (add GEMINI_API_KEY to .env), so it cannot understand messages.") : "";
 
   const head = c
-    ? `<div class="chat-head"><div><div class="tiny">${live ? "Ongoing conversation" : "Conversation"} · ${fmtDate(c.created_at)}</div>
+    ? `<div class="chat-head"><div><div class="tiny">${esc(live ? t("Ongoing conversation") : t("Conversation"))} · ${fmtDate(c.created_at)}</div>
         <h2 lang="${esc(LANG_BCP47[c.language] || "")}">${esc(sessionTitle(f, c))}</h2></div>
-        <div class="chips">${c.urgency ? badge(c.urgency) : ""}<a class="badge" href="${base}/case/${c.id}">Case details</a></div></div>`
-    : `<div class="chat-head"><div><div class="tiny">New conversation</div><h2>Hello, ${esc(f.name)}</h2></div></div>`;
-  const empty = `<div class="chat-empty"><div class="art">🐄</div><h2>Is an animal sick?</h2>
-    <p>Tap the mic below and tell PashuVaani in any language. It asks a few questions, then tells you what to do. ${esc(myVet(f).name)} sees every case.</p></div>`;
+        <div class="chips">${c.urgency ? badge(c.urgency) : ""}<a class="badge" href="${base}/case/${c.id}">${esc(t("Case details"))}</a></div></div>`
+    : `<div class="chat-head"><div><div class="tiny">${esc(t("New conversation"))}</div><h2>${esc(t("Hello, {name}", { name: f.name }))}</h2></div></div>`;
+  const empty = `<div class="chat-empty"><div class="art">🐄</div><h2>${esc(t("Is an animal sick?"))}</h2>
+    <p>${esc(t("Tap the mic below and tell PashuVaani in any language. It asks a few questions, then tells you what to do. {name} sees every case.", { name: myVet(f).name }))}</p></div>`;
   const composer = live
     ? `<div class="composer-wrap">
         ${warn ? `<div class="warn">${icon("alert")} ${esc(warn)}</div>` : ""}
         <div class="live" id="talk-live" hidden></div>
         <div class="composer-status" id="talk-hint" aria-live="polite">${esc(hint)}</div>
         <form class="composer" id="talk-form" autocomplete="off">
-          <label class="c-btn" title="Send a photo" aria-label="Send a photo">${icon("image")}<input type="file" accept="image/*" capture="environment" name="photo" hidden></label>
-          ${f.lat == null ? `<button type="button" class="c-btn" id="share-loc" title="${esc((f.labels && f.labels.location || "Share my location").replace(/^📍\s*/, ""))}" aria-label="Share my location">${icon("pin")}</button>` : ""}
-          <input name="q" placeholder="Type a message, or tap the mic…" aria-label="Type a message">
-          <button type="submit" class="c-btn send" aria-label="Send">${icon("send")}</button>
-          <button type="button" class="mic-btn" id="talk-mic" aria-label="Tap and speak" aria-pressed="false">${icon("mic")}</button>
+          <label class="c-btn" title="${esc(t("Send a photo"))}" aria-label="${esc(t("Send a photo"))}">${icon("image")}<input type="file" accept="image/*" capture="environment" name="photo" hidden></label>
+          ${f.lat == null ? `<button type="button" class="c-btn" id="share-loc" title="${esc(t("Share my location"))}" aria-label="${esc(t("Share my location"))}">${icon("pin")}</button>` : ""}
+          <input name="q" placeholder="${esc(t("Type a message, or tap the mic…"))}" aria-label="${esc(t("Type a message"))}">
+          <button type="submit" class="c-btn send" aria-label="${esc(t("Send"))}">${icon("send")}</button>
+          <button type="button" class="mic-btn" id="talk-mic" aria-label="${esc(t("Tap and speak"))}" aria-pressed="false">${icon("mic")}</button>
         </form></div>`
-    : `<div class="composer-wrap"><div class="ended"><span>${esc(note || "This conversation has ended.")}</span>
-        <a class="btn dark" href="${base}/new">${icon("plus")} New conversation</a>
-        ${f.active_case_id ? `<a class="btn" href="${base}/c/${f.active_case_id}">Go to the ongoing one</a>` : ""}</div></div>`;
+    : `<div class="composer-wrap"><div class="ended"><span>${esc(note || t("This conversation has ended."))}</span>
+        <a class="btn dark" href="${base}/new">${icon("plus")} ${esc(t("New conversation"))}</a>
+        ${f.active_case_id ? `<a class="btn" href="${base}/c/${f.active_case_id}">${esc(t("Go to the ongoing one"))}</a>` : ""}</div></div>`;
 
   shell({ ...farmerNav(f, "chat"), extra: sessionsList(f, current), pageClass: "chat",
     main: `${head}<div class="chat-scroll" id="chat-scroll">${msgs.length ? `<div class="chat">${bubbles(msgs, { doctorName: myVet(f).name })}</div>` : empty}</div>${composer}` });
@@ -442,8 +509,8 @@ function addPending(text) {
   if (!sc) return;
   let chat = sc.querySelector(".chat");
   if (!chat) { sc.innerHTML = `<div class="chat"></div>`; chat = sc.querySelector(".chat"); }
-  chat.insertAdjacentHTML("beforeend", `<div class="bub me pending"><div>${esc(text)}</div><div class="meta">Sending…</div></div>
-    <div class="bub pv typing" aria-label="PashuVaani is typing"><span></span><span></span><span></span></div>`);
+  chat.insertAdjacentHTML("beforeend", `<div class="bub me pending"><div>${esc(text)}</div><div class="meta">${esc(t("Sending…"))}</div></div>
+    <div class="bub pv typing" aria-label="${esc(t("PashuVaani is typing"))}"><span></span><span></span><span></span></div>`);
   scrollChat(true);
 }
 
@@ -458,20 +525,20 @@ function bindTalk(f) {
 
   const send = async (fd, shown, note) => {
     mic.classList.add("busy");
-    hint.textContent = note || "PashuVaani is listening…";
+    hint.textContent = note || t("PashuVaani is listening…");
     live.hidden = true;
     addPending(shown);
     try {
       const r = await api(`/api/farmers/${f.id}/talk`, { method: "POST", body: fd });
       const outs = r.new_messages.filter(m => m.direction === "out");
       const caseId = (r.new_messages.find(m => m.case_id) || {}).case_id;
-      talkState = { farmerId: f.id, note: r.conversation ? "" : (caseId ? `Done. ${myVet(f).name} can see this case now.` : "") };
+      talkState = { farmerId: f.id, note: r.conversation ? "" : (caseId ? t("Done. {name} can see this case now.", { name: myVet(f).name }) : "") };
       await navigateTo(caseId ? `${base}/c/${caseId}` : base);
       playReply(outs[outs.length - 1]);
     } catch (e) {
       console.error(e);
       app.querySelectorAll(".pending, .typing").forEach(el => el.remove());
-      hint.textContent = "Could not send. Please try again.";
+      hint.textContent = t("Could not send. Please try again.");
       mic.classList.remove("busy");
     }
   };
@@ -506,8 +573,8 @@ function bindTalk(f) {
       const fd = new FormData();
       fd.append("audio", blob, blob.type.includes("ogg") ? "note.ogg" : blob.type.includes("mp4") ? "note.m4a" : "note.webm");
       if (heard) fd.append("transcript", heard);
-      send(fd, heard ? `🎙️ ${heard}` : "🎙️ Voice note");
-    }, "Listening… tap the mic again when you finish", 90);
+      send(fd, heard ? `🎙️ ${heard}` : `🎙️ ${t("Voice note")}`);
+    }, t("Listening… tap the mic again when you finish"), 90);
   });
 
   form.addEventListener("submit", e => {
@@ -524,37 +591,37 @@ function bindTalk(f) {
     const cap = form.q.value.trim();
     if (cap) fd.append("text", cap);
     form.q.value = "";
-    send(fd, `📷 Photo${cap ? `: ${cap}` : ""}`, "Sending your photo…");
+    send(fd, `📷 ${t("Photo")}${cap ? `: ${cap}` : ""}`, t("Sending your photo…"));
   });
   $("#share-loc")?.addEventListener("click", () => {
-    if (!navigator.geolocation) { hint.textContent = "This phone cannot share its location."; return; }
-    hint.textContent = "Finding your location…";
+    if (!navigator.geolocation) { hint.textContent = t("This phone cannot share its location."); return; }
+    hint.textContent = t("Finding your location…");
     navigator.geolocation.getCurrentPosition(pos => {
       const fd = new FormData(); fd.append("lat", pos.coords.latitude); fd.append("lon", pos.coords.longitude);
-      send(fd, "📍 Location", "Sending your location…");
-    }, () => { hint.textContent = "Location permission was not given."; }, { enableHighAccuracy: true, timeout: 15000 });
+      send(fd, `📍 ${t("Location")}`, t("Sending your location…"));
+    }, () => { hint.textContent = t("Location permission was not given."); }, { enableHighAccuracy: true, timeout: 15000 });
   });
 }
 
 function busiestAreas(cases) {
   const areas = {};
   cases.forEach(c => {
-    const k = `${c.village || "Unknown"}|${c.district || ""}`;
-    const a = (areas[k] ||= { village: c.village || "Unknown", district: c.district || "", n: 0, red: 0, rep: 0 });
+    const k = `${c.village || t("Unknown")}|${c.district || ""}`;
+    const a = (areas[k] ||= { village: c.village || t("Unknown"), district: c.district || "", n: 0, red: 0, rep: 0 });
     a.n++; if (c.urgency === "red") a.red++; if (c.reportable_disease) a.rep++;
   });
   const rows = Object.values(areas).sort((a, b) => b.n - a.n || b.red - a.red).slice(0, 8);
   const max = rows[0]?.n || 1;
-  return `<div><h2 style="margin-bottom:12px">Busiest areas</h2><div class="list-card">${rows.map((a, i) => `
+  return `<div><h2 style="margin-bottom:12px">${esc(t("Busiest areas"))}</h2><div class="list-card">${rows.map((a, i) => `
     <div class="li"><span class="rank">${i + 1}</span><div class="grow"><div class="v">${esc(a.village)}</div>
-      <div class="k">${esc(a.district)}${a.red ? ` · ${a.red} red` : ""}${a.rep ? ` · ${a.rep} reportable` : ""}</div>
+      <div class="k">${esc(a.district)}${a.red ? ` · ${esc(t("{n} red", { n: a.red }))}` : ""}${a.rep ? ` · ${esc(t("{n} reportable", { n: a.rep }))}` : ""}</div>
       <div class="bar-track"><span style="width:${Math.round(a.n / max * 100)}%" class="${a.red ? "hot" : ""}"></span></div></div>
-      <b>${a.n}</b></div>`).join("") || `<div class="empty" style="margin:10px 0">No cases.</div>`}</div></div>`;
+      <b>${a.n}</b></div>`).join("") || `<div class="empty" style="margin:10px 0">${esc(t("No cases."))}</div>`}</div></div>`;
 }
 
 async function alertCards(alerts, href) {
   return alerts.map(a => `<a class="alert-card" href="${href}">${icon("alert")}
-    <div><b>Outbreak alert: ${esc(a.disease_name)}</b><div class="small">${a.case_ids.length} suspected cases within 10 km in 7 days${a.district ? ` · ${esc(a.district)}` : ""}</div></div></a>`).join("");
+    <div><b>${esc(t("Outbreak alert: {name}", { name: a.disease_name }))}</b><div class="small">${esc(t("{n} suspected cases within 10 km in 7 days", { n: a.case_ids.length }))}${a.district ? ` · ${esc(a.district)}` : ""}</div></div></a>`).join("");
 }
 
 /* ------------------------------------------------------------------ chooser + pickers */
@@ -598,13 +665,13 @@ async function renderFarmerPicker() {
   screen = {};
   const farmers = await api("/api/farmers");
   shell({ bare: true, main: `<div class="chooser">
-    <a class="back" href="#/">${icon("back")} All roles</a>
-    <h1 style="margin-top:18px">Which farmer are you?</h1>
-    <p class="lead">Pick your name to see your messages and animals.</p>
+    <a class="back" href="#/">${icon("back")} ${esc(t("All roles"))}</a>
+    <h1 style="margin-top:18px">${esc(t("Which farmer are you?"))}</h1>
+    <p class="lead">${esc(t("Pick your name to see your messages and animals."))}</p>
     <div class="people">${farmers.map(f => `<a class="person" href="#/farmer/${f.id}">
       <div class="initials">${esc(initials(f.name))}</div>
-      <div><b>${esc(f.name || "New farmer")}</b><div class="m">${esc([f.village, f.district].filter(Boolean).join(", ") || "Location not shared")}</div>
-      <div class="badges"><span class="badge">${f.animal_count} animals</span><span class="badge">${f.sent_count} sent</span></div></div>
+      <div><b>${esc(f.name || t("New farmer"))}</b><div class="m">${esc([f.village, f.district].filter(Boolean).join(", ") || t("Location not shared"))}</div>
+      <div class="badges"><span class="badge">${esc(t("{n} animals", { n: f.animal_count }))}</span><span class="badge">${esc(t("{n} sent", { n: f.sent_count }))}</span></div></div>
     </a>`).join("")}</div>
   </div>` });
 }
@@ -616,14 +683,14 @@ async function renderDoctorPicker() {
   const byDistrict = {};
   doctors.forEach(d => (byDistrict[d.district] ||= []).push(d));
   shell({ bare: true, main: `<div class="chooser">
-    <a class="back" href="#/">${icon("back")} All roles</a>
-    <h1 style="margin-top:18px">Which doctor are you?</h1>
-    <p class="lead">Each doctor sees only the cases sent to their vet hospital.</p>
+    <a class="back" href="#/">${icon("back")} ${esc(t("All roles"))}</a>
+    <h1 style="margin-top:18px">${esc(t("Which doctor are you?"))}</h1>
+    <p class="lead">${esc(t("Each doctor sees only the cases sent to their vet hospital."))}</p>
     ${Object.entries(byDistrict).map(([dist, ds]) => `<h2 style="margin:24px 0 12px">${esc(dist)}</h2>
       <div class="people">${ds.map(d => `<a class="person" href="#/doctor/${d.id}">
         <div class="initials">${esc(initials(d.doctor_name))}</div>
-        <div><b>${esc(d.doctor_name || "Doctor")}</b><div class="m">${esc(hospLabel(d))}</div>
-        <div class="badges">${d.red_count ? `<span class="badge red">${d.red_count} red</span>` : ""}<span class="badge">${d.open_count || 0} open</span></div></div>
+        <div><b>${esc(d.doctor_name || t("Doctor"))}</b><div class="m">${esc(hospLabel(d))}</div>
+        <div class="badges">${d.red_count ? `<span class="badge red">${esc(t("{n} red", { n: d.red_count }))}</span>` : ""}<span class="badge">${esc(t("{n} open", { n: d.open_count || 0 }))}</span></div></div>
       </a>`).join("")}</div>`).join("")}
   </div>` });
 }
@@ -633,13 +700,13 @@ async function renderDoctorPicker() {
 function farmerNav(f, active) {
   const base = `#/farmer/${f.id}`;
   return {
-    who: { name: f.name || "Farmer", role: [f.village, f.district].filter(Boolean).join(", ") || "Farmer" },
+    who: { name: f.name || t("Farmer"), role: [f.village, f.district].filter(Boolean).join(", ") || t("Farmer") },
     active,
     nav: [
-      { key: "chat", href: base, icon: "message", label: "Conversations" },
-      { key: "log", href: `${base}/log`, icon: "clock", label: "Message log" },
-      { key: "animals", href: `${base}/animals`, icon: "paw", label: "My animals" },
-      { key: "cases", href: `${base}/cases`, icon: "clipboard", label: "My cases" },
+      { key: "chat", href: base, icon: "message", label: t("Conversations") },
+      { key: "log", href: `${base}/log`, icon: "clock", label: t("Message log") },
+      { key: "animals", href: `${base}/animals`, icon: "paw", label: t("My animals") },
+      { key: "cases", href: `${base}/cases`, icon: "clipboard", label: t("My cases") },
     ],
   };
 }
@@ -652,21 +719,21 @@ async function renderFarmerLog(fid) {
   const count = k => sent.filter(m => m.kind === k).length;
   shell({ ...farmerNav(f, "log"),
     main: `
-      <div class="page-title"><div><h1>Message log</h1>
-        <div class="sub">Everything you said to PashuVaani, and every reply, newest first.</div></div></div>
+      <div class="page-title"><div><h1>${esc(t("Message log"))}</h1>
+        <div class="sub">${esc(t("Everything you said to PashuVaani, and every reply, newest first."))}</div></div></div>
       ${logFilters("farmer")}
       <div class="list">${messageLog(f.messages, { perspective: "farmer", caseHref: id => `${base}/case/${id}` })}</div>`,
     side: `
-      <div><h2 style="margin-bottom:12px">What you sent</h2>
+      <div><h2 style="margin-bottom:12px">${esc(t("What you sent"))}</h2>
         <div class="tiles">
-          <div class="tile"><span class="em">🎙️</span><b>${count("audio")}</b><span>voice notes</span></div>
-          <div class="tile"><span class="em">💬</span><b>${count("text")}</b><span>texts</span></div>
-          <div class="tile"><span class="em">📷</span><b>${count("image")}</b><span>photos</span></div>
-          <div class="tile"><span class="em">📍</span><b>${count("location")}</b><span>locations</span></div>
-          <div class="tile"><span class="em">↩️</span><b>${f.messages.length - sent.length}</b><span>replies</span></div>
-          <div class="tile"><span class="em">📋</span><b>${f.cases.length}</b><span>cases</span></div>
+          <div class="tile"><span class="em">🎙️</span><b>${count("audio")}</b><span>${esc(t("voice notes"))}</span></div>
+          <div class="tile"><span class="em">💬</span><b>${count("text")}</b><span>${esc(t("texts"))}</span></div>
+          <div class="tile"><span class="em">📷</span><b>${count("image")}</b><span>${esc(t("photos"))}</span></div>
+          <div class="tile"><span class="em">📍</span><b>${count("location")}</b><span>${esc(t("locations"))}</span></div>
+          <div class="tile"><span class="em">↩️</span><b>${f.messages.length - sent.length}</b><span>${esc(t("replies"))}</span></div>
+          <div class="tile"><span class="em">📋</span><b>${f.cases.length}</b><span>${esc(t("cases"))}</span></div>
         </div></div>
-      <div class="card flat small muted">Every message is saved as it arrives, with what PashuVaani heard and its English translation, so the vet sees exactly what you said.</div>` });
+      <div class="card flat small muted">${esc(t("Every message is saved as it arrives, with what PashuVaani heard and its English translation, so the vet sees exactly what you said."))}</div>` });
   bindLog(f.messages);
 }
 
@@ -678,27 +745,38 @@ async function renderFarmerAnimals(fid, staffBase) {
   const groups = f.animals.filter(a => !a.name);
   const bySpecies = {};
   f.animals.forEach(a => { bySpecies[a.species] = (bySpecies[a.species] || 0) + (a.count || 1); });
+  const lastCond = a => (english() ? a.last_condition || a.last_condition_local : a.last_condition_local || a.last_condition) || "";
   const animalRow = a => {
     const s = sp(a.species);
     const caring = a.last_status && OPEN.has(a.last_status);
-    return `<div class="li"><span style="font-size:28px">${s[0]}</span>
-      <div class="grow"><div class="v">${esc(a.name || `${a.count} ${a.count === 1 ? s[1].toLowerCase() : s[2].toLowerCase()}`)}</div>
-      <div class="k">${a.name ? esc(s[1]) : "Herd count, unnamed"}${a.last_condition ? ` · last: ${esc(a.last_condition)}` : ""}</div></div>
-      ${caring ? badge(a.last_urgency) : `<span class="badge green">${icon("check")} Healthy</span>`}
-      ${a.last_case_id ? `<a class="btn icon-only" href="${base}/case/${a.last_case_id}" aria-label="Open last case">${icon("right")}</a>` : ""}</div>`;
+    return `<a class="li" href="${base}/animal/${a.id}"><span style="font-size:28px">${s[0]}</span>
+      <div class="grow"><div class="v">${esc(animalTitle(a))}</div>
+      <div class="k">${a.name ? esc(s[1]) : esc(t("Herd count, unnamed"))}${lastCond(a) ? ` · ${esc(t("last: {what}", { what: lastCond(a) }))}` : ""}</div></div>
+      ${caring ? badge(a.last_urgency) : `<span class="badge green">${icon("check")} ${esc(t("Healthy"))}</span>`}
+      <span class="btn icon-only" aria-hidden="true">${icon("right")}</span></a>`;
   };
   const main = `
-    <div class="page-title"><div><h1>${staffBase ? esc(firstName(f.name)) + "'s animals" : "My animals"}</h1>
-      <div class="sub">${herdTotal(f.animals)} animals. PashuVaani's agent adds them from voice notes: a named animal ("my cow Gauri") or a count ("I have 6 goats").</div></div></div>
-    <section><h2 style="margin-bottom:12px">Named animals</h2>
-      <div class="list-card">${named.map(animalRow).join("") || `<div class="empty">No named animals yet.</div>`}</div></section>
-    <section><h2 style="margin-bottom:12px">Herd counts</h2>
-      <div class="list-card">${groups.map(animalRow).join("") || `<div class="empty">No herd counts yet.</div>`}</div></section>`;
-  const side = `<div><h2 style="margin-bottom:12px">By species</h2><div class="tiles">
+    <div class="page-title"><div><h1>${esc(staffBase ? t("{name}'s animals", { name: firstName(f.name) }) : t("My animals"))}</h1>
+      <div class="sub">${esc(t("{n} animals. PashuVaani's agent adds them from voice notes: a named animal (\"my cow Gauri\") or a count (\"I have 6 goats\").", { n: herdTotal(f.animals) }))}</div></div></div>
+    <section><h2 style="margin-bottom:12px">${esc(t("Named animals"))}</h2>
+      <div class="list-card">${named.map(animalRow).join("") || `<div class="empty">${esc(t("No named animals yet."))}</div>`}</div></section>
+    <section><h2 style="margin-bottom:12px">${esc(t("Herd counts"))}</h2>
+      <div class="list-card">${groups.map(animalRow).join("") || `<div class="empty">${esc(t("No herd counts yet."))}</div>`}</div></section>`;
+  const side = `<div><h2 style="margin-bottom:12px">${esc(t("By species"))}</h2><div class="tiles">
       ${Object.entries(bySpecies).map(([k, n]) => `<div class="tile"><span class="em">${sp(k)[0]}</span><b>${n}</b><span>${esc(n === 1 ? sp(k)[1] : sp(k)[2])}</span></div>`).join("")}
     </div></div>`;
   if (staffBase) return { f, main, side };
   shell({ ...farmerNav(f, "animals"), main, side });
+}
+
+// Open cases first, then the finished ones, each newest first.
+function caseGroups(cases, hrefFor) {
+  if (!cases.length) return `<div class="empty">${esc(t("No cases yet."))}</div>`;
+  const byNew = (a, b) => b.created_at - a.created_at;
+  const open = cases.filter(c => OPEN.has(c.status)).sort(byNew), done = cases.filter(c => !OPEN.has(c.status)).sort(byNew);
+  const group = (title, list, empty) => `<section><div class="section-head"><h2>${esc(title)} <span class="muted">· ${list.length}</span></h2></div>
+    <div class="list">${list.map(c => caseCard(c, hrefFor(c), { showFarmer: false, call: false })).join("") || `<div class="empty">${esc(empty)}</div>`}</div></section>`;
+  return group(t("Open cases"), open, t("No open cases.")) + group(t("Closed cases"), done, t("No closed cases yet."));
 }
 
 async function renderFarmerCases(fid) {
@@ -706,11 +784,54 @@ async function renderFarmerCases(fid) {
   screen = {};
   const base = `#/farmer/${f.id}`;
   shell({ ...farmerNav(f, "cases"),
-    main: `<div class="page-title"><div><h1>My cases</h1><div class="sub">Each time you asked about a sick animal.</div></div></div>
-      <div class="list">${f.cases.filter(c => c.status !== "info").map(c => caseCard(c, `${base}/case/${c.id}`, { showFarmer: false, call: false })).join("") || `<div class="empty">No cases yet.</div>`}</div>`,
-    side: myVet(f) ? `<div><h2 style="margin-bottom:12px">Need help now?</h2>
-      <div class="list"><a class="btn call" href="${tel(myVet(f).phone)}">${icon("phone")} Call ${esc(myVet(f).name || "your vet")}</a>
-      <a class="btn" href="tel:1962">${icon("phone")} Animal ambulance 1962</a></div></div>` : "" });
+    main: `<div class="page-title"><div><h1>${esc(t("My cases"))}</h1><div class="sub">${esc(t("Each time you asked about a sick animal."))}</div></div></div>
+      ${caseGroups(f.cases.filter(c => c.status !== "info"), c => `${base}/case/${c.id}`)}`,
+    side: myVet(f) ? `<div><h2 style="margin-bottom:12px">${esc(t("Need help now?"))}</h2>
+      <div class="list"><a class="btn call" href="${tel(myVet(f).phone)}">${icon("phone")} ${esc(t("Call {name}", { name: myVet(f).name || t("your vet") }))}</a>
+      <a class="btn" href="tel:1962">${icon("phone")} ${esc(t("Animal ambulance 1962"))}</a></div></div>` : "" });
+}
+
+/* ------------------------------------------------------------------ one animal (all roles) */
+
+async function renderAnimal(aid, ctx) {
+  const a = await api(`/api/animals/${aid}`);
+  screen = ctx.role === "farmer" ? {} : { view: "farmer", farmer_id: a.farmer_id, farmer_name: a.farmer_name, vet_id: ctx.vetId };
+  const s = sp(a.species);
+  const latest = a.cases[0];
+  const caring = latest && OPEN.has(latest.status);
+  const summary = a.summary ? (english() ? a.summary.en || a.summary.local : a.summary.local || a.summary.en) : "";
+  const backHref = ctx.role === "farmer" ? `${ctx.base}/animals` : `${ctx.base}/farmer/${a.farmer_id}`;
+  const timeline = a.cases.map(c => `<a class="tl-item ${esc(c.urgency || "")}" href="${ctx.base}/case/${c.id}">
+      <span class="tl-dot"><span class="dot ${esc(c.urgency || "")}"></span></span>
+      <div class="grow"><div class="k">${fmtDate(c.created_at)} · ${ago(c.created_at)}</div>
+        <div class="v">${esc(conditionOf(c))}</div>
+        <div class="badges">${badge(c.urgency)}<span class="badge">${esc(statusLabel(c.status))}</span>
+          ${c.reportable_disease ? `<span class="badge alert">${icon("alert")} ${esc(disease(c.reportable_disease))}</span>` : ""}</div></div>
+      ${icon("right")}</a>`).join("");
+  const main = `
+    <a class="back" href="${backHref}">${icon("back")} ${esc(ctx.role === "farmer" ? t("My animals") : a.farmer_name || t("Farmer"))}</a>
+    <div class="hero ${caring ? esc(latest.urgency || "") : "green"}">
+      <div><div class="label">${esc(s[1])}${a.name ? "" : ` · ${esc(t("Herd count, unnamed"))}`}${ctx.role !== "farmer" ? ` · ${esc(a.farmer_name || "")}` : ""}</div>
+        <div class="title">${esc(animalTitle(a))}</div></div>
+      <div class="art" aria-hidden="true">${s[0]}</div>
+      <div class="bar"><span>${icon("pulse")} ${esc(caring ? t("under care") : t("healthy"))}</span>
+        <span>${icon("clipboard")} ${esc(t("{n} cases", { n: a.cases.length }))}</span>
+        <span>${icon("calendar")} ${esc(t("First seen {date}", { date: fmtDate(a.created_at) }))}</span></div>
+    </div>
+    <section><h2 style="margin-bottom:12px">${esc(t("Summary"))}</h2>
+      <div class="card summary">${summary ? `<p>${esc(summary)}</p>`
+        : `<p class="muted">${esc(a.cases.length ? t("The summary could not be made right now. Please open this page again in a minute.") : t("No health problems reported for this animal yet."))}</p>`}</div></section>
+    <section><div class="section-head"><h2>${esc(t("Everything this animal went through"))}</h2></div>
+      <div class="timeline">${timeline || `<div class="empty">${esc(t("No cases yet."))}</div>`}</div></section>`;
+  const open = a.cases.filter(c => OPEN.has(c.status)).length;
+  const side = `<div class="mini-stats">
+      <div class="stat"><span>${esc(t("Cases"))}</span><b>${a.cases.length}</b></div>
+      <div class="stat"><span>${esc(t("Open"))}</span><b>${open}</b></div>
+      <div class="stat"><span>${esc(t("Closed"))}</span><b>${a.cases.length - open}</b></div></div>
+    ${latest ? `<div><h2 style="margin-bottom:12px">${esc(t("Last case"))}</h2>${caseCard(latest, `${ctx.base}/case/${latest.id}`, { showFarmer: false, call: false })}</div>` : ""}
+    ${ctx.role === "farmer" ? `<a class="btn dark" href="${ctx.base}/new">${icon("mic")} ${esc(t("Tell PashuVaani about {name}", { name: animalTitle(a) }))}</a>` : ""}`;
+  shell({ ...ctx.navData, main, side });
+  bindCommands();
 }
 
 /* ------------------------------------------------------------------ case detail (all roles) */
@@ -725,68 +846,56 @@ async function renderCase(cid, ctx) {
   const main = `
     <a class="back" href="${ctx.backHref}">${icon("back")} ${esc(ctx.backLabel)}</a>
     <div class="hero ${esc(c.urgency || "")}">
-      <div><div class="label">Case #${c.id} · ${esc(animalLabel(c))}${ctx.role !== "farmer" ? ` · <a href="${farmerHref}" style="text-decoration:underline">${esc(c.farmer_name)}</a>` : ""}</div>
-        <div class="title">${esc(c.condition_en || "Being assessed…")}</div>
-        ${c.condition_local ? `<div class="local muted" style="margin-top:6px">${esc(c.condition_local)}</div>` : ""}</div>
+      <div><div class="label">${esc(t("Case #{n}", { n: c.id }))} · ${esc(animalLabel(c))}${ctx.role !== "farmer" ? ` · <a href="${farmerHref}" style="text-decoration:underline">${esc(c.farmer_name)}</a>` : ""}</div>
+        <div class="title">${esc(conditionOf(c))}</div></div>
       <div class="art" aria-hidden="true">${sp(c.species)[0]}</div>
-      <div class="bar"><span>${icon("pulse")} ${esc(URG[c.urgency] || "Not triaged yet")}</span>
-        <span>${icon("clipboard")} ${esc(STATUS[c.status] || c.status)}</span>
-        <span>${icon("pin")} ${esc([c.village, c.district].filter(Boolean).join(", ") || "No location")}</span>
+      <div class="bar"><span>${icon("pulse")} ${esc(c.urgency ? urg(c.urgency) : t("Not triaged yet"))}</span>
+        <span>${icon("clipboard")} ${esc(statusLabel(c.status))}</span>
+        <span>${icon("pin")} ${esc([c.village, c.district].filter(Boolean).join(", ") || t("No location"))}</span>
         <span>${icon("calendar")} ${fmtDate(c.created_at)}</span></div>
     </div>
     <div class="card facts">
-      ${c.facts_en ? `<div class="row"><span>Facts confirmed</span><span>${esc(c.facts_en)}</span></div>` : ""}
-      ${Array.isArray(c.symptoms_en) && c.symptoms_en.length ? `<div class="row"><span>Symptoms</span><span>${esc(c.symptoms_en.join(", "))}</span></div>` : ""}
-      ${c.animals_affected > 1 ? `<div class="row"><span>Animals sick</span><span>${c.animals_affected}</span></div>` : ""}
-      ${c.reportable_disease ? `<div class="row"><span>Reportable</span><span><span class="badge alert">${icon("alert")} Suspected ${esc(DISEASE[c.reportable_disease])}</span></span></div>` : ""}
-      ${fa.length ? `<div class="row"><span>First aid given</span><ol class="steps">${fa.map(s => `<li>${esc(s)}</li>`).join("")}</ol></div>` : ""}
-      ${c.outcome ? `<div class="row"><span>2-day check-in</span><span>${esc(c.outcome)}</span></div>` : ""}
+      ${c.facts_en && english() ? `<div class="row"><span>${esc(t("Facts confirmed"))}</span><span>${esc(c.facts_en)}</span></div>` : ""}
+      ${Array.isArray(c.symptoms_en) && c.symptoms_en.length && english() ? `<div class="row"><span>${esc(t("Symptoms"))}</span><span>${esc(c.symptoms_en.join(", "))}</span></div>` : ""}
+      ${c.animals_affected > 1 ? `<div class="row"><span>${esc(t("Animals sick"))}</span><span>${c.animals_affected}</span></div>` : ""}
+      ${c.reportable_disease ? `<div class="row"><span>${esc(t("Reportable"))}</span><span><span class="badge alert">${icon("alert")} ${esc(t("Suspected {name}", { name: disease(c.reportable_disease) }))}</span></span></div>` : ""}
+      ${fa.length && (ctx.role === "farmer" || !english()) ? `<div class="row"><span>${esc(t("First aid given"))}</span><ol class="steps">${fa.map(s => `<li>${esc(s)}</li>`).join("")}</ol></div>` : ""}
+      ${c.outcome ? `<div class="row"><span>${esc(t("2-day check-in"))}</span><span>${esc(c.outcome)}</span></div>` : ""}
     </div>
     ${ctx.role === "farmer"
-      ? `<section><div class="section-head"><h2>Conversation</h2><a class="small muted" href="#/farmer/${c.farmer_id}/c/${c.id}">Open in chat</a></div>
-          <div class="chat-box"><div class="chat">${bubbles(c.messages.slice().sort((a, b) => a.created_at - b.created_at), { doctorName: c.doctor_name || "Doctor" })}</div></div></section>`
-      : `<section><div class="section-head"><h2>Conversation</h2>
-            <div class="chips" role="tablist" aria-label="Conversation language">
-              <button class="chip" role="tab" data-chatlang="en">English</button>
-              <button class="chip" role="tab" data-chatlang="orig">${esc(LANG_NAME[c.language] || "Original")} (original)</button></div></div>
+      ? `<section><div class="section-head"><h2>${esc(t("Conversation"))}</h2><a class="small muted" href="#/farmer/${c.farmer_id}/c/${c.id}">${esc(t("Open in chat"))}</a></div>
+          <div class="chat-box"><div class="chat">${bubbles(c.messages.slice().sort((a, b) => a.created_at - b.created_at), { doctorName: c.doctor_name || t("Doctor") })}</div></div></section>`
+      : `<section><div class="section-head"><h2>${esc(t("Conversation"))}</h2></div>
           <div class="chat-box" id="case-chat"><div class="chat"></div></div>
           ${(c.notes || []).length ? `<div class="notes-inline">${c.notes.map(n => noteItem(n, false)).join("")}</div>` : ""}
           ${ctx.role === "doctor" ? replyComposer(c) : ""}</section>`}`;
   const side = `
-    ${ctx.role === "doctor" ? commandBox('Try "play the last voice note" or "call the farmer"') : ""}
-    ${vet ? `<div><h2 style="margin-bottom:12px">Sent to</h2><div class="card">
-      <div class="tiny">Doctor</div><b>${esc(c.doctor_name || vet.doctor_name || "Vet doctor")}</b>
-      ${vet.phone ? `<div class="small muted">${esc(vet.phone)}${vet.distance_km != null ? ` · ${esc(vet.distance_km)} km from farmer` : ""}</div>` : ""}</div></div>` : ""}
-    ${ctx.role !== "farmer" ? `<div><h2 style="margin-bottom:12px">Farmer</h2><div class="card" style="display:flex;gap:12px;align-items:center">
-        <div class="initials">${esc(initials(c.farmer_name))}</div><div><b>${esc(c.farmer_name || "Farmer")}</b><div class="small muted">${esc(c.farmer_phone || "No phone shared")}</div></div></div></div>
+    ${ctx.role === "doctor" ? commandBox(N('Try "play the last voice note" or "call the farmer"')) : ""}
+    ${vet ? `<div><h2 style="margin-bottom:12px">${esc(t("Sent to"))}</h2><div class="card">
+      <div class="tiny">${esc(t("Doctor"))}</div><b>${esc(c.doctor_name || vet.doctor_name || t("Vet doctor"))}</b>
+      ${vet.phone ? `<div class="small muted">${esc(vet.phone)}${vet.distance_km != null ? ` · ${esc(t("{n} km from farmer", { n: vet.distance_km }))}` : ""}</div>` : ""}</div></div>` : ""}
+    ${ctx.role !== "farmer" ? `<div><h2 style="margin-bottom:12px">${esc(t("Farmer"))}</h2><div class="card" style="display:flex;gap:12px;align-items:center">
+        <div class="initials">${esc(initials(c.farmer_name))}</div><div><b>${esc(c.farmer_name || t("Farmer"))}</b><div class="small muted">${esc(c.farmer_phone || t("No phone shared"))}</div></div></div></div>
       <div class="list">
-        ${c.farmer_phone ? `<a class="btn call" href="${tel(c.farmer_phone)}">${icon("phone")} Call farmer</a>` : ""}
-        <a class="btn" href="${farmerHref}">${icon("user")} Farmer profile & log</a>
-        ${c.needs_human ? `<button class="btn" data-clear-human>${icon("check")} I contacted the farmer</button>` : ""}
-        ${c.status !== "closed" ? `<button class="btn dark" data-close>Mark case closed</button>` : ""}
-      </div>` : `<div class="list"><a class="btn" href="tel:1962">${icon("phone")} Animal ambulance 1962</a></div>`}`;
+        ${c.farmer_phone ? `<a class="btn call" href="${tel(c.farmer_phone)}">${icon("phone")} ${esc(t("Call farmer"))}</a>` : ""}
+        <a class="btn" href="${farmerHref}">${icon("user")} ${esc(t("Farmer profile & log"))}</a>
+        ${c.needs_human ? `<button class="btn" data-clear-human>${icon("check")} ${esc(t("I contacted the farmer"))}</button>` : ""}
+        ${c.status !== "closed" ? `<button class="btn dark" data-close>${esc(t("Mark case closed"))}</button>` : ""}
+      </div>` : `<div class="list"><a class="btn" href="tel:1962">${icon("phone")} ${esc(t("Animal ambulance 1962"))}</a></div>`}`;
   shell({ ...ctx.navData, main, side });
   bindNotes();
   const cc = $("#case-chat");
-  let chatMode = "en";
-  const drawChat = (mode) => {   // English by default; the doctor's choice is remembered
-    chatMode = mode;
-    try { localStorage.setItem("pv-chat-lang", mode); } catch { /* private mode */ }
-    app.querySelectorAll("[data-chatlang]").forEach(b => b.setAttribute("aria-selected", b.dataset.chatlang === mode));
-    app.querySelectorAll("[data-chatlang]").forEach(b => b.setAttribute("aria-pressed", b.dataset.chatlang === mode));
+  const chatMode = english() ? "en" : "orig";   // the conversation follows the role's language setting
+  const drawChat = (mode) => {
     cc.querySelector(".chat").innerHTML = bubbles(c.messages.slice().sort((a, b) => a.created_at - b.created_at),
-      { perspective: "doctor", farmerName: c.farmer_name || "Farmer", doctorName: c.doctor_name || "Doctor", english: mode === "en" })
-      || `<div class="empty">No messages yet.</div>`;
+      { perspective: "doctor", farmerName: c.farmer_name || t("Farmer"), doctorName: c.doctor_name || t("Doctor"), english: mode === "en" })
+      || `<div class="empty">${esc(t("No messages yet."))}</div>`;
     bindPlays(c.messages);
     cc.scrollTop = cc.scrollHeight;
     cc.querySelectorAll("img").forEach(img => img.complete || img.addEventListener("load", () => { cc.scrollTop = cc.scrollHeight; }, { once: true }));
   };
-  if (cc) {
-    let mode = "en";
-    try { mode = localStorage.getItem("pv-chat-lang") === "orig" ? "orig" : "en"; } catch { /* default English */ }
-    app.querySelectorAll("[data-chatlang]").forEach(b => b.addEventListener("click", () => drawChat(b.dataset.chatlang)));
-    drawChat(mode);
-  } else bindPlays(c.messages);
+  if (cc) drawChat(chatMode);
+  else bindPlays(c.messages);
   const refreshChat = async () => {
     const fresh = await api(`/api/cases/${c.id}`);
     c.messages = fresh.messages;
@@ -811,13 +920,14 @@ async function renderCase(cid, ctx) {
 }
 
 function replyComposer(c) {
-  const lang = LANG_NAME[c.language] || "their language";
+  const lang = langName(c.language) || t("their language");
+  const who = c.farmer_name || t("the farmer");
   return `<div class="composer-wrap reply-wrap">
-    <div class="composer-status" id="reply-hint">Reply to ${esc(c.farmer_name || "the farmer")}: tap the mic and speak, or type. Check the words, then Send. PashuVaani puts it into ${esc(lang)} for them.</div>
+    <div class="composer-status" id="reply-hint">${esc(t("Reply to {name}: tap the mic and speak, or type. Check the words, then Send. PashuVaani puts it into {lang} for them.", { name: who, lang }))}</div>
     <form class="composer" id="reply-form" autocomplete="off">
-      <input name="q" placeholder="Write to ${esc(c.farmer_name || "the farmer")}, or tap the mic…" aria-label="Reply to the farmer">
-      <button type="submit" class="c-btn send" aria-label="Send reply">${icon("send")}</button>
-      <button type="button" class="mic-btn" id="reply-mic" aria-label="Record a voice reply" aria-pressed="false">${icon("mic")}</button>
+      <input name="q" placeholder="${esc(t("Write to {name}, or tap the mic…", { name: who }))}" aria-label="${esc(t("Reply to the farmer"))}">
+      <button type="submit" class="c-btn send" aria-label="${esc(t("Send reply"))}">${icon("send")}</button>
+      <button type="button" class="mic-btn" id="reply-mic" aria-label="${esc(t("Record a voice reply"))}" aria-pressed="false">${icon("mic")}</button>
     </form></div>`;
 }
 
@@ -827,7 +937,7 @@ function bindReply(c, refreshChat) {
   const form = $("#reply-form"), mic = $("#reply-mic"), hint = $("#reply-hint");
   if (!form) return;
   const input = form.q;
-  const who = c.farmer_name || "the farmer";
+  const who = c.farmer_name || t("the farmer");
   let voice = null;   // the recorded voice note, waiting for Send
   const update = () => form.classList.toggle("has-text", !!input.value.trim() || !!voice);
   input.addEventListener("input", update);
@@ -840,7 +950,7 @@ function bindReply(c, refreshChat) {
       const before = input.value.trim() ? `${input.value.trim()} ` : "";
       if (SR) {
         rec = new SR();
-        rec.lang = (navigator.language || "").toLowerCase().startsWith("hi") ? "hi-IN" : "en-IN";
+        rec.lang = LANG_BCP47[UI] || "en-IN";   // the doctor speaks the language their screen is in
         rec.interimResults = true;
         rec.continuous = true;
         let finals = "";
@@ -865,10 +975,10 @@ function bindReply(c, refreshChat) {
       voice = blob;
       update();
       hint.textContent = input.value.trim()
-        ? `Check the words, change anything if needed, then tap Send to ${who}.`
-        : "Voice note recorded. Tap Send; PashuVaani will write it down and translate it.";
+        ? t("Check the words, change anything if needed, then tap Send to {name}.", { name: who })
+        : t("Voice note recorded. Tap Send; PashuVaani will write it down and translate it.");
       input.focus();
-    }, "Listening… speak, then tap the mic again to stop", 120);
+    }, t("Listening… speak, then tap the mic again to stop"), 120);
   });
 
   form.addEventListener("submit", async e => {
@@ -883,33 +993,32 @@ function bindReply(c, refreshChat) {
     const chat = $("#case-chat .chat");
     if (chat) {
       chat.querySelector(".empty")?.remove();
-      chat.insertAdjacentHTML("beforeend", `<div class="bub me pending"><div>${esc(text || "🎙️ Voice note")}</div>
-        <div class="meta">You, to the farmer · now</div><div class="receipt">Sending to ${esc(who)}…</div></div>`);
+      chat.insertAdjacentHTML("beforeend", `<div class="bub me pending"><div>${esc(text || `🎙️ ${t("Voice note")}`)}</div>
+        <div class="meta">${esc(t("You, to the farmer"))} · ${esc(t("now"))}</div><div class="receipt">${esc(t("Sending to {name}…", { name: who }))}</div></div>`);
       const cc = $("#case-chat"); cc.scrollTop = cc.scrollHeight;
     }
     input.value = ""; voice = null; update();
     mic.classList.add("busy");
-    hint.textContent = `Sending… PashuVaani is putting it into ${LANG_NAME[c.language] || "the farmer's language"}`;
+    hint.textContent = t("Sending… PashuVaani is putting it into {lang}", { lang: langName(c.language) || t("the farmer's language") });
     try {
       await api(`/api/cases/${c.id}/reply`, { method: "POST", body: fd });
       await refreshChat();
-      hint.textContent = `✓ Sent to ${who}. They are told about it when they open PashuVaani; you will see ✓✓ Seen here.`;
+      hint.textContent = `✓ ${t("Sent to {name}. They are told about it when they open PashuVaani; you will see ✓✓ Seen here.", { name: who })}`;
     } catch (err) {
       console.error(err);
       app.querySelectorAll("#case-chat .pending").forEach(el => el.remove());
       input.value = text; update();
-      hint.textContent = "Could not send. Your text is back in the box; please try again.";
+      hint.textContent = t("Could not send. Your text is back in the box; please try again.");
     } finally { mic.classList.remove("busy"); }
   });
 }
 
 function noteItem(n, withFarmer = true) {
   return `<div class="note ${n.read_at ? "read" : ""}">
-    <div class="note-head">📝 <b>${withFarmer ? `Note from ${esc(n.farmer_name || "a farmer")}` : "Note for you"}</b> · ${ago(n.created_at)}
-      ${n.case_id && withFarmer ? `<a class="badge" href="${location.hash.split("/").slice(0, 3).join("/")}/case/${n.case_id}">Case #${n.case_id}</a>` : ""}
-      ${n.read_at ? "" : `<button class="play" data-read-note="${n.id}">${icon("check")} Mark read</button>`}</div>
-    <div>${esc(n.text_en || n.text)}</div>
-    ${n.text_en && n.text !== n.text_en ? `<div class="en">${esc(n.text)}</div>` : ""}
+    <div class="note-head">📝 <b>${esc(withFarmer ? t("Note from {name}", { name: n.farmer_name || t("a farmer") }) : t("Note for you"))}</b> · ${ago(n.created_at)}
+      ${n.case_id && withFarmer ? `<a class="badge" href="${location.hash.split("/").slice(0, 3).join("/")}/case/${n.case_id}">${esc(t("Case #{n}", { n: n.case_id }))}</a>` : ""}
+      ${n.read_at ? "" : `<button class="play" data-read-note="${n.id}">${icon("check")} ${esc(t("Mark read"))}</button>`}</div>
+    <div>${esc(english() ? n.text_en || n.text : n.text || n.text_en)}</div>
   </div>`;
 }
 
@@ -926,13 +1035,13 @@ function bindNotes() {
 function doctorNav(d, active) {
   const base = `#/doctor/${d.id}`;
   return {
-    who: { name: d.doctor_name || "Doctor", role: hospLabel(d) },
+    who: { name: d.doctor_name || t("Doctor"), role: hospLabel(d) },
     active,
     nav: [
-      { key: "home", href: base, icon: "home", label: "Dashboard" },
-      { key: "cases", href: `${base}/cases`, icon: "clipboard", label: "My cases" },
-      { key: "attention", href: `${base}/cases?needs_human=1`, icon: "phone", label: "Call back", count: d.stats.needs_human },
-      { key: "map", href: `${base}/map`, icon: "map", label: "My area map" },
+      { key: "home", href: base, icon: "home", label: t("Dashboard") },
+      { key: "cases", href: `${base}/cases`, icon: "clipboard", label: t("My cases") },
+      { key: "attention", href: `${base}/cases?needs_human=1`, icon: "phone", label: t("Call back"), count: d.stats.needs_human },
+      { key: "map", href: `${base}/map`, icon: "map", label: t("My area map") },
     ],
   };
 }
@@ -946,46 +1055,46 @@ async function renderDoctorHome(vid) {
   const callBack = cases.filter(c => c.needs_human);
   const myAlerts = d.district ? alerts.filter(a => a.district === d.district) : alerts;
   const hero = top ? `<a class="hero ${esc(top.urgency || "")}" href="${base}/case/${top.id}">
-      <div><div class="label">Most urgent case · ${esc(top.farmer_name)}</div>
-        <div class="title">${esc(top.condition_en || "Being assessed…")}</div>
+      <div><div class="label">${esc(t("Most urgent case"))} · ${esc(top.farmer_name)}</div>
+        <div class="title">${esc(conditionOf(top))}</div>
         <div class="small muted" style="margin-top:6px">${esc(animalLabel(top))} · ${esc(top.village || "")}</div></div>
       <div class="art" aria-hidden="true">${sp(top.species)[0]}</div>
-      <div class="bar"><span>${icon("clock")} ${ago(top.created_at)}</span><span>${icon("pulse")} ${esc(URG[top.urgency] || "Not triaged")}</span>
-        <span>${icon("phone")} ${esc(top.farmer_phone || "no phone")}</span></div></a>`
-    : `<div class="hero green"><div><div class="label">All clear</div><div class="title">No open cases sent to you right now.</div></div><div class="art">✅</div></div>`;
+      <div class="bar"><span>${icon("clock")} ${ago(top.created_at)}</span><span>${icon("pulse")} ${esc(top.urgency ? urg(top.urgency) : t("Not triaged yet"))}</span>
+        <span>${icon("phone")} ${esc(top.farmer_phone || t("no phone"))}</span></div></a>`
+    : `<div class="hero green"><div><div class="label">${esc(t("All clear"))}</div><div class="title">${esc(t("No open cases sent to you right now."))}</div></div><div class="art">✅</div></div>`;
   shell({ ...doctorNav(d, "home"),
     main: `
-      <div class="page-title"><div><h1>Welcome, ${esc(d.doctor_name || "Doctor")}</h1>
-        <div class="sub">Every case the farmers report reaches you here, most urgent first.</div></div></div>
+      <div class="page-title"><div><h1>${esc(t("Welcome, {name}", { name: d.doctor_name || t("Doctor") }))}</h1>
+        <div class="sub">${esc(t("Every case the farmers report reaches you here, most urgent first."))}</div></div></div>
       ${await alertCards(myAlerts, `#/doctor/${d.id}/map`)}
       ${hero}
       <div class="quick">
-        <a class="qa danger" href="${base}/cases?urgency=red"><span class="circle">${icon("alert")}</span>Red cases</a>
-        <a class="qa" href="${base}/cases?needs_human=1"><span class="circle">${icon("phone")}</span>Call back</a>
-        <a class="qa" href="${base}/cases?days=1&open_only=false"><span class="circle">${icon("calendar")}</span>Today</a>
-        <a class="qa" href="${base}/cases"><span class="circle">${icon("clipboard")}</span>All open</a>
-        <a class="qa" href="${base}/map"><span class="circle">${icon("map")}</span>Map</a>
+        <a class="qa danger" href="${base}/cases?urgency=red"><span class="circle">${icon("alert")}</span>${esc(t("Red cases"))}</a>
+        <a class="qa" href="${base}/cases?needs_human=1"><span class="circle">${icon("phone")}</span>${esc(t("Call back"))}</a>
+        <a class="qa" href="${base}/cases?days=1&open_only=false"><span class="circle">${icon("calendar")}</span>${esc(t("Today"))}</a>
+        <a class="qa" href="${base}/cases"><span class="circle">${icon("clipboard")}</span>${esc(t("All open"))}</a>
+        <a class="qa" href="${base}/map"><span class="circle">${icon("map")}</span>${esc(t("Map"))}</a>
       </div>
       <div class="stats">
-        <div class="stat red"><span>Red this week</span><b>${d.stats.week.red}</b></div>
-        <div class="stat yellow"><span>Yellow this week</span><b>${d.stats.week.yellow}</b></div>
-        <div class="stat green"><span>Green this week</span><b>${d.stats.week.green}</b></div>
-        <div class="stat"><span>Open cases</span><b>${d.stats.open}</b></div>
+        <div class="stat red"><span>${esc(t("Red this week"))}</span><b>${d.stats.week.red}</b></div>
+        <div class="stat yellow"><span>${esc(t("Yellow this week"))}</span><b>${d.stats.week.yellow}</b></div>
+        <div class="stat green"><span>${esc(t("Green this week"))}</span><b>${d.stats.week.green}</b></div>
+        <div class="stat"><span>${esc(t("Open cases"))}</span><b>${d.stats.open}</b></div>
       </div>
-      <section><div class="section-head"><h2>Open cases sent to you</h2><a class="small muted" href="${base}/cases?open_only=false">All cases</a></div>
-        <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">No open cases.</div>`}</div></section>`,
+      <section><div class="section-head"><h2>${esc(t("Open cases sent to you"))}</h2><a class="small muted" href="${base}/cases?open_only=false">${esc(t("All cases"))}</a></div>
+        <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No open cases."))}</div>`}</div></section>`,
     side: `
-      ${commandBox('Try "show red cases this week" or "play the farmer\'s last voice note"')}
-      <div><div class="section-head"><h2>Notes from farmers</h2>${notes.filter(n => !n.read_at).length ? `<span class="badge red">${notes.filter(n => !n.read_at).length} new</span>` : ""}</div>
-        <div class="list">${notes.slice(0, 6).map(n => noteItem(n)).join("") || `<div class="empty" style="padding:14px">No notes yet. Farmers can say "tell the doctor…".</div>`}</div></div>
-      <div><h2 style="margin-bottom:12px">Call back queue</h2>
+      ${commandBox(N('Try "show red cases this week" or "play the farmer\'s last voice note"'))}
+      <div><div class="section-head"><h2>${esc(t("Notes from farmers"))}</h2>${notes.filter(n => !n.read_at).length ? `<span class="badge red">${esc(t("{n} new", { n: notes.filter(n => !n.read_at).length }))}</span>` : ""}</div>
+        <div class="list">${notes.slice(0, 6).map(n => noteItem(n)).join("") || `<div class="empty" style="padding:14px">${esc(t("No notes yet. Farmers can say \"tell the doctor…\"."))}</div>`}</div></div>
+      <div><h2 style="margin-bottom:12px">${esc(t("Call back queue"))}</h2>
         <div class="list-card">${callBack.map(c => `<a class="li" href="${base}/case/${c.id}"><span class="dotcol"><span class="dot ${esc(c.urgency)}"></span></span>
           <div class="grow"><div class="k">${esc(c.village || "")} · ${ago(c.created_at)}</div><div class="v">${esc(c.farmer_name)}</div></div>
-          ${icon("right")}</a>`).join("") || `<div class="empty" style="margin:10px 0">Nobody waiting.</div>`}</div></div>
+          ${icon("right")}</a>`).join("") || `<div class="empty" style="margin:10px 0">${esc(t("Nobody waiting."))}</div>`}</div></div>
       <div class="mini-stats">
-        <div class="stat"><span>Waiting</span><b>${d.stats.needs_human}</b></div>
-        <div class="stat"><span>Open</span><b>${d.stats.open}</b></div>
-        <div class="stat"><span>Cases</span><b>${cases.length}</b></div>
+        <div class="stat"><span>${esc(t("Waiting"))}</span><b>${d.stats.needs_human}</b></div>
+        <div class="stat"><span>${esc(t("Open"))}</span><b>${d.stats.open}</b></div>
+        <div class="stat"><span>${esc(t("Cases"))}</span><b>${cases.length}</b></div>
       </div>` });
   bindNotes();
   bindCommands();
@@ -995,10 +1104,10 @@ function filterChips(baseHref, q) {
   const chip = (label, key, val) => {
     const on = q.get(key) === String(val);
     const nq = new URLSearchParams(q); on ? nq.delete(key) : nq.set(key, val);
-    return `<a class="chip" aria-pressed="${on}" href="${baseHref}?${nq}">${label}</a>`;
+    return `<a class="chip" aria-pressed="${on}" href="${baseHref}?${nq}">${esc(t(label))}</a>`;
   };
-  return `<div class="chips">${chip("Open only", "open_only", "true")} ${chip("Red", "urgency", "red")} ${chip("Yellow", "urgency", "yellow")}
-    ${chip("Green", "urgency", "green")} ${chip("Today", "days", 1)} ${chip("This week", "days", 7)} ${chip("Call back", "needs_human", 1)}</div>`;
+  return `<div class="chips">${chip(N("Open only"), "open_only", "true")} ${chip(N("Red"), "urgency", "red")} ${chip(N("Yellow"), "urgency", "yellow")}
+    ${chip(N("Green"), "urgency", "green")} ${chip(N("Today"), "days", 1)} ${chip(N("This week"), "days", 7)} ${chip(N("Call back"), "needs_human", 1)}</div>`;
 }
 
 async function casesFor(params, extra = {}) {
@@ -1018,11 +1127,11 @@ async function renderDoctorCases(vid, params) {
   const { q, cases } = await casesFor(params, { vet_id: d.id });
   screen = { view: "cases", vet_id: d.id };
   shell({ ...doctorNav(d, q.get("needs_human") === "1" ? "attention" : "cases"),
-    main: `<div class="page-title"><div><h1>${q.get("needs_human") === "1" ? "Call back" : "My cases"}</h1>
-        <div class="sub">${cases.length} case${cases.length === 1 ? "" : "s"} sent to you, most urgent first.</div></div></div>
+    main: `<div class="page-title"><div><h1>${esc(q.get("needs_human") === "1" ? t("Call back") : t("My cases"))}</h1>
+        <div class="sub">${esc(t("{n} cases sent to you, most urgent first.", { n: cases.length }))}</div></div></div>
       ${filterChips(`${base}/cases`, q)}
-      <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">No cases match.</div>`}</div>`,
-    side: commandBox('Try "show yellow cases today"') });
+      <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No cases match."))}</div>`}</div>`,
+    side: commandBox(N('Try "show yellow cases today"')) });
   bindCommands();
 }
 
@@ -1030,16 +1139,16 @@ async function renderStaffFarmer(fid, base, navData, vetId) {
   const [{ f, main: herdMain, side: herdSide }] = await Promise.all([renderFarmerAnimals(fid, base)]);
   screen = { view: "farmer", farmer_id: f.id, farmer_name: f.name, vet_id: vetId };
   shell({ ...navData,
-    main: `<a class="back" href="javascript:history.back()">${icon("back")} Back</a>
-      <div class="page-title"><div><h1>${esc(f.name || "Farmer")}</h1>
-        <div class="sub">${esc([f.village, f.district, f.state].filter(Boolean).join(", ") || "Location not shared")} · speaks ${esc(f.language_name || "—")}</div></div>
-        ${f.phone ? `<a class="btn call" href="${tel(f.phone)}">${icon("phone")} Call ${esc(firstName(f.name))}</a>` : ""}</div>
-      <section><div class="section-head"><h2>Cases</h2></div>
-        <div class="list">${f.cases.filter(c => c.status !== "info" && (!vetId || c.vet_hospital_id === vetId)).map(c => caseCard(c, `${base}/case/${c.id}`, { showFarmer: false })).join("") || `<div class="empty">No cases${vetId ? " sent to you" : ""}.</div>`}</div></section>
-      <section><div class="section-head"><h2>Message log</h2></div>${logFilters("staff")}
+    main: `<a class="back" href="javascript:history.back()">${icon("back")} ${esc(t("Back"))}</a>
+      <div class="page-title"><div><h1>${esc(f.name || t("Farmer"))}</h1>
+        <div class="sub">${esc([f.village, f.district, f.state].filter(Boolean).join(", ") || t("Location not shared"))} · ${esc(t("speaks {lang}", { lang: langName(f.language) || "—" }))}</div></div>
+        ${f.phone ? `<a class="btn call" href="${tel(f.phone)}">${icon("phone")} ${esc(t("Call {name}", { name: firstName(f.name) }))}</a>` : ""}</div>
+      <section><div class="section-head"><h2>${esc(t("Cases"))}</h2></div>
+        <div class="list">${f.cases.filter(c => c.status !== "info" && (!vetId || c.vet_hospital_id === vetId)).map(c => caseCard(c, `${base}/case/${c.id}`, { showFarmer: false })).join("") || `<div class="empty">${esc(t("No cases yet."))}</div>`}</div></section>
+      <section><div class="section-head"><h2>${esc(t("Message log"))}</h2></div>${logFilters("staff")}
         <div class="list" style="margin-top:12px">${messageLog(f.messages, { farmerName: firstName(f.name), caseHref: id => `${base}/case/${id}` })}</div></section>`,
-    side: `${vetId ? commandBox('Try "play the farmer\'s last voice note"') : ""}
-      <div><h2 style="margin-bottom:12px">Herd · ${herdTotal(f.animals)} animals</h2>${herdTiles(f.animals, id => `${base}/case/${id}`)}</div>${herdSide}` });
+    side: `${vetId ? commandBox(N('Try "play the farmer\'s last voice note"')) : ""}
+      <div><h2 style="margin-bottom:12px">${esc(t("Herd · {n} animals", { n: herdTotal(f.animals) }))}</h2>${herdTiles(f.animals, a => `${base}/animal/${a.id}`)}</div>${herdSide}` });
   bindLog(f.messages);
   bindCommands();
 }
@@ -1055,52 +1164,52 @@ async function renderMapPage({ navData, base, vetId, params, title, sub }) {
   screen = { view: "map", vet_id: vetId };
   const districts = {};
   data.cases.forEach(c => {
-    const d = (districts[c.district || "Unknown"] ||= { red: 0, yellow: 0, green: 0, total: 0, reportable: 0 });
+    const d = (districts[c.district || t("Unknown")] ||= { red: 0, yellow: 0, green: 0, total: 0, reportable: 0 });
     d.total++; if (c.urgency) d[c.urgency]++; if (c.reportable_disease) d.reportable++;
   });
-  const chips = `<div class="chips"><a class="chip" aria-pressed="${!district}" href="${base}${vetId ? "/map" : ""}">All districts</a>
+  const chips = `<div class="chips"><a class="chip" aria-pressed="${!district}" href="${base}${vetId ? "/map" : ""}">${esc(t("All districts"))}</a>
     ${Object.keys(districts).sort().map(n => `<a class="chip" aria-pressed="${district === n}" href="${base}${vetId ? "/map" : ""}?district=${encodeURIComponent(n)}">${esc(n)}</a>`).join("")}</div>`;
   const reportable = cases.filter(c => c.reportable_disease);
   shell({ ...navData,
     main: `
-      <div class="page-title"><div><h1>${esc(title)}</h1><div class="sub">${esc(sub)}</div></div></div>
+      <div class="page-title"><div><h1>${esc(t(title))}</h1><div class="sub">${esc(t(sub))}</div></div></div>
       ${await alertCards(data.alerts, `${base}${vetId ? "/map" : ""}?focus=alerts`)}
       ${vetId ? "" : chips}
-      <div class="map-card"><div id="map" role="application" aria-label="Map of cases"></div>
-        <div class="legend"><span><span class="dot red"></span>Red</span><span><span class="dot yellow"></span>Yellow</span><span><span class="dot green"></span>Green</span>
-          <span>▢ vet hospital</span><span>◯ outbreak zone (10 km)</span><span>Bigger dot = reportable disease</span></div></div>
+      <div class="map-card"><div id="map" role="application" aria-label="${esc(t("Map of cases"))}"></div>
+        <div class="legend"><span><span class="dot red"></span>${esc(t("Red"))}</span><span><span class="dot yellow"></span>${esc(t("Yellow"))}</span><span><span class="dot green"></span>${esc(t("Green"))}</span>
+          <span>▢ ${esc(t("vet hospital"))}</span><span>◯ ${esc(t("outbreak zone (10 km)"))}</span><span>${esc(t("Bigger dot = reportable disease"))}</span><span class="credit">© OpenStreetMap</span></div></div>
       ${vetId ? "" : `<div class="stats">${Object.entries(districts).sort().map(([n, d]) => `<a class="stat" href="${base}?district=${encodeURIComponent(n)}">
         <span>${esc(n)}</span><b>${d.total}</b><span><span class="dot red"></span> ${d.red} · <span class="dot yellow"></span> ${d.yellow} · <span class="dot green"></span> ${d.green}</span></a>`).join("")}
-        <div class="stat"><span>Reportable cases</span><b>${data.cases.filter(c => c.reportable_disease).length}</b><span>last 30 days</span></div></div>`}`,
+        <div class="stat"><span>${esc(t("Reportable cases"))}</span><b>${data.cases.filter(c => c.reportable_disease).length}</b><span>${esc(t("last 30 days"))}</span></div></div>`}`,
     side: `
-      ${vetId ? commandBox('Try "show red cases"') : busiestAreas(cases)}
-      <div><h2 style="margin-bottom:12px">Reportable diseases</h2>
+      ${vetId ? commandBox(N('Try "show red cases"')) : busiestAreas(cases)}
+      <div><h2 style="margin-bottom:12px">${esc(t("Reportable diseases"))}</h2>
         <div class="list-card">${reportable.map(c => `<a class="li" href="${base}/case/${c.id}"><span class="dotcol"><span class="dot ${esc(c.urgency)}"></span></span>
-          <div class="grow"><div class="k">${esc(c.village || "")}, ${esc(c.district || "")} · ${ago(c.created_at)}</div><div class="v">${esc(DISEASE[c.reportable_disease])}</div>
-          <div class="k">${esc(c.farmer_name)} · ${esc(animalLabel(c))}</div></div></a>`).join("") || `<div class="empty" style="margin:10px 0">None in this area.</div>`}</div></div>` });
+          <div class="grow"><div class="k">${esc(c.village || "")}, ${esc(c.district || "")} · ${ago(c.created_at)}</div><div class="v">${esc(disease(c.reportable_disease))}</div>
+          <div class="k">${esc(c.farmer_name)} · ${esc(animalLabel(c))}</div></div></a>`).join("") || `<div class="empty" style="margin:10px 0">${esc(t("None in this area."))}</div>`}</div></div>` });
   bindCommands();
 
   if (mapInstance) { mapInstance.remove(); mapInstance = null; }
-  mapInstance = L.map("map", { zoomControl: true, scrollWheelZoom: false });
+  mapInstance = L.map("map", { zoomControl: true, scrollWheelZoom: false, attributionControl: false });
   // the mouse wheel scrolls the page until the map is clicked
   mapInstance.on("click focus", () => mapInstance.scrollWheelZoom.enable());
   mapInstance.on("mouseout", () => mapInstance.scrollWheelZoom.disable());
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-    { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(mapInstance);
+    { maxZoom: 18 }).addTo(mapInstance);
   const color = u => ({ red: "#d24848", yellow: "#e0a820", green: "#24895b" }[u] || "#888");
   const pts = [];
   cases.forEach(c => {
     pts.push([c.lat, c.lon]);
     L.circleMarker([c.lat, c.lon], { radius: c.reportable_disease ? 11 : 7, color: "#fff", weight: 2, fillColor: color(c.urgency), fillOpacity: .95 })
       .addTo(mapInstance)
-      .bindPopup(`<b>${esc(c.condition_en || "")}</b><br>${esc(c.farmer_name)} · ${esc(animalLabel(c))}<br>${esc(c.doctor_name || "")}<br><a href="${base}/case/${c.id}">Open case</a>`);
+      .bindPopup(`<b>${esc(conditionOf(c))}</b><br>${esc(c.farmer_name)} · ${esc(animalLabel(c))}<br>${esc(c.doctor_name || "")}<br><a href="${base}/case/${c.id}">${esc(t("Open case"))}</a>`);
   });
   data.hospitals.filter(h => h.lat != null && h.lon != null && (!vetId || h.id === vetId)).forEach(h => L.marker([h.lat, h.lon], {
     title: h.name,
     icon: L.divIcon({ className: "", html: '<div style="width:16px;height:16px;background:#fff;border:2px solid #5a5f94;border-radius:4px;font:bold 11px/12px Inter,sans-serif;color:#5a5f94;text-align:center">+</div>', iconSize: [16, 16] }),
   }).addTo(mapInstance).bindPopup(`<b>${esc(h.doctor_name || "")}</b><br>${esc(h.name)}<br>${esc(h.phone)}`));
   data.alerts.forEach(a => L.circle([a.center_lat, a.center_lon], { radius: 10000, color: "#d24848", weight: 2, fillOpacity: .07 })
-    .addTo(mapInstance).bindPopup(`Outbreak alert: ${esc(a.disease_name)} (${a.case_ids.length} cases)`));
+    .addTo(mapInstance).bindPopup(`${esc(t("Outbreak alert: {name}", { name: a.disease_name }))} (${a.case_ids.length})`));
   if (params.get("focus") === "alerts" && data.alerts.length) mapInstance.setView([data.alerts[0].center_lat, data.alerts[0].center_lon], 11);
   else if (pts.length) mapInstance.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
   else mapInstance.setView([21, 79], 5);
@@ -1108,12 +1217,12 @@ async function renderMapPage({ navData, base, vetId, params, title, sub }) {
 
 function districtNav(active, alertCount) {
   return {
-    who: { name: "District official", role: "Animal husbandry dept." },
+    who: { name: t("District official"), role: t("Animal husbandry dept.") },
     active,
     nav: [
-      { key: "map", href: "#/district", icon: "map", label: "District map" },
-      { key: "cases", href: "#/district/cases", icon: "clipboard", label: "All cases" },
-      { key: "outbreaks", href: "#/district?focus=alerts", icon: "alert", label: "Outbreaks", count: alertCount },
+      { key: "map", href: "#/district", icon: "map", label: t("District map") },
+      { key: "cases", href: "#/district/cases", icon: "clipboard", label: t("All cases") },
+      { key: "outbreaks", href: "#/district?focus=alerts", icon: "alert", label: t("Outbreaks"), count: alertCount },
     ],
   };
 }
@@ -1122,9 +1231,9 @@ async function renderDistrictCases(params) {
   const [{ q, cases }, alerts] = await Promise.all([casesFor(params), api("/api/alerts")]);
   screen = { view: "cases" };
   shell({ ...districtNav("cases", alerts.length),
-    main: `<div class="page-title"><div><h1>All cases</h1><div class="sub">${cases.length} cases across every district, most urgent first.</div></div></div>
+    main: `<div class="page-title"><div><h1>${esc(t("All cases"))}</h1><div class="sub">${esc(t("{n} cases across every district, most urgent first.", { n: cases.length }))}</div></div></div>
       ${filterChips("#/district/cases", q)}
-      <div class="list">${cases.map(c => caseCard(c, `#/district/case/${c.id}`)).join("") || `<div class="empty">No cases match.</div>`}</div>`,
+      <div class="list">${cases.map(c => caseCard(c, `#/district/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No cases match."))}</div>`}</div>`,
     side: busiestAreas(cases) });
 }
 
@@ -1136,6 +1245,8 @@ async function route() {
   const p = (path || "/").split("/").filter(Boolean);
   if (mapInstance) { mapInstance.remove(); mapInstance = null; }
   if (chatPoll) { clearInterval(chatPoll); chatPoll = null; }
+  const role = roleOf(location.hash);
+  await useLang(role ? roleLang(role) : "en");
   try {
     if (!p.length) await renderChooser();
     else if (p[0] === "farmers") await renderFarmerPicker();
@@ -1145,9 +1256,13 @@ async function route() {
       if (p[2] === "log") await renderFarmerLog(fid);
       else if (p[2] === "animals") await renderFarmerAnimals(fid);
       else if (p[2] === "cases") await renderFarmerCases(fid);
+      else if (p[2] === "animal") {
+        const f = await api(`/api/farmers/${fid}`);
+        await renderAnimal(p[3], { role: "farmer", navData: farmerNav(f, "animals"), base: `#/farmer/${fid}` });
+      }
       else if (p[2] === "case") {
         const f = await api(`/api/farmers/${fid}`);
-        await renderCase(p[3], { role: "farmer", navData: farmerNav(f, "cases"), backHref: `#/farmer/${fid}/cases`, backLabel: "My cases" });
+        await renderCase(p[3], { role: "farmer", navData: farmerNav(f, "cases"), backHref: `#/farmer/${fid}/cases`, backLabel: t("My cases") });
       } else if (p[2] === "c") await renderFarmerChat(fid, p[3]);
       else if (p[2] === "new") {
         await api(`/api/farmers/${fid}/new-conversation`, { method: "POST" });
@@ -1159,28 +1274,31 @@ async function route() {
       const vid = Number(p[1]);
       const base = `#/doctor/${vid}`;
       if (p[2] === "cases") await renderDoctorCases(vid, params);
-      else if (p[2] === "case" || p[2] === "farmer" || p[2] === "map") {
+      else if (p[2] === "case" || p[2] === "farmer" || p[2] === "map" || p[2] === "animal") {
         const d = await api(`/api/doctors/${vid}`);
-        if (p[2] === "case") await renderCase(p[3], { role: "doctor", vetId: vid, base, navData: doctorNav(d, "cases"), backHref: `${base}/cases`, backLabel: "My cases" });
+        if (p[2] === "case") await renderCase(p[3], { role: "doctor", vetId: vid, base, navData: doctorNav(d, "cases"), backHref: `${base}/cases`, backLabel: t("My cases") });
         else if (p[2] === "farmer") await renderStaffFarmer(p[3], base, doctorNav(d, "cases"), vid);
-        else await renderMapPage({ navData: doctorNav(d, "map"), base, vetId: vid, params, title: "My area", sub: "Your cases from the last 30 days where the farmer shared a location." });
+        else if (p[2] === "animal") await renderAnimal(p[3], { role: "doctor", vetId: vid, base, navData: doctorNav(d, "cases") });
+        else await renderMapPage({ navData: doctorNav(d, "map"), base, vetId: vid, params, title: N("My area"), sub: N("Your cases from the last 30 days where the farmer shared a location.") });
       } else await renderDoctorHome(vid);
     } else if (p[0] === "district") {
       const alerts = p[1] ? await api("/api/alerts") : null;
       if (p[1] === "cases") await renderDistrictCases(params);
-      else if (p[1] === "case") await renderCase(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts.length), backHref: "javascript:history.back()", backLabel: "Back" });
+      else if (p[1] === "case") await renderCase(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts.length), backHref: "javascript:history.back()", backLabel: t("Back") });
       else if (p[1] === "farmer") await renderStaffFarmer(p[2], "#/district", districtNav("cases", alerts.length), null);
+      else if (p[1] === "animal") await renderAnimal(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts.length) });
       else {
         const a = await api("/api/alerts");
         await renderMapPage({ navData: districtNav(params.get("focus") === "alerts" ? "outbreaks" : "map", a.length), base: "#/district", vetId: null, params,
-          title: "District dashboard", sub: "Every case in the last 30 days. Reportable diseases are tracked for outbreaks." });
+          title: N("District dashboard"), sub: N("Every case in the last 30 days. Reportable diseases are tracked for outbreaks.") });
       }
     } else await renderChooser();
   } catch (e) {
     app.className = "frame bare";
-    app.innerHTML = `<div class="chooser"><a class="back" href="#/">${icon("back")} Start again</a><div class="empty" style="margin-top:20px">Could not load: ${esc(e.message)}</div></div>`;
+    app.innerHTML = `<div class="chooser"><a class="back" href="#/">${icon("back")} ${esc(t("Start again"))}</a><div class="empty" style="margin-top:20px">${esc(t("Could not load:"))} ${esc(e.message)}</div></div>`;
     console.error(e);
   }
+  bindLangPicker();
   window.scrollTo(0, 0);
   $("#view")?.focus({ preventScroll: true });
 }
@@ -1267,8 +1385,8 @@ async function sendCommand({ blob, text }) {
   try {
     await applyResult(await api("/api/voice/command", { method: "POST", body: fd }));
   } catch (e) {
-    feedback("", "Sorry, something went wrong. Please try again.");
-    speak("Sorry, something went wrong. Please try again.", "en");
+    feedback("", t("Sorry, something went wrong. Please try again."));
+    speak(t("Sorry, something went wrong. Please try again."), UI);
     console.error(e);
   } finally {
     $("#mic")?.classList.remove("busy");
@@ -1278,7 +1396,7 @@ async function sendCommand({ blob, text }) {
 let recorder = null, chunks = [], stopTimer = null;
 async function toggleRecording(mic, hint, onBlob, listeningText, maxSeconds = 60) {
   if (recorder && recorder.state === "recording") { clearTimeout(stopTimer); recorder.stop(); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { feedback("", "This browser cannot record. Please type instead."); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { feedback("", t("This browser cannot record. Please type instead.")); return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true } });
     const before = hint ? hint.textContent : "";
@@ -1299,12 +1417,12 @@ async function toggleRecording(mic, hint, onBlob, listeningText, maxSeconds = 60
     if (hint) hint.textContent = listeningText;
     stopTimer = setTimeout(() => recorder.state === "recording" && recorder.stop(), maxSeconds * 1000);
   } catch {
-    feedback("", "Please allow the microphone to speak.");
+    feedback("", t("Please allow the microphone to speak."));
   }
 }
 function bindCommands() {
   const mic = $("#mic");
-  mic?.addEventListener("click", () => toggleRecording(mic, $("#mic-hint"), blob => sendCommand({ blob }), "Listening… tap again to stop", 8));
+  mic?.addEventListener("click", () => toggleRecording(mic, $("#mic-hint"), blob => sendCommand({ blob }), t("Listening… tap again to stop"), 8));
   $("#cmd-form")?.addEventListener("submit", e => {
     e.preventDefault();
     const q = e.target.q.value.trim();

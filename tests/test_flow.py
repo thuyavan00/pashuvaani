@@ -214,7 +214,7 @@ def test_herd_tracking_by_name_and_count(monkeypatch):
     # the agent is told the known herd on the next turn
     assert {"species": "cow", "name": "Gauri", "count": 1} in fake.contexts[1]["farmer"]["known_herd"]
     # every message the farmer sent is in their log
-    logged = webapi.api_farmer(farmer["id"])["messages"]
+    logged = run(webapi.api_farmer(farmer["id"]))["messages"]
     assert [m["transcript"] for m in logged if m["direction"] == "in"][-1] == "अब 7 बकरियाँ हैं"
 
 
@@ -497,7 +497,7 @@ def test_agent_updates_herd_and_sends_note_without_opening_a_case(monkeypatch):
     run(conversation.handle(msg("என்னிடம் 6 ஆடுகள் உள்ளன", cid="app:naveen"), ch))
     assert "just_reply" in fake.contexts[0]["allowed_actions"]
     run(conversation.handle(msg("2 ஆடு வாங்கினேன், கௌரியை விற்றுவிட்டேன், டாக்டரிடம் சொல்லுங்கள்", cid="app:naveen"), ch))
-    f = webapi.api_farmer(naveen["id"])
+    f = run(webapi.api_farmer(naveen["id"]))
     assert [(a["species"], a["name"] or "", a["count"]) for a in f["animals"]] == [("goat", "", 8)]   # Gauri gone
     note = db.one("SELECT * FROM notes")
     assert note["text_en"] == "I sold Gauri" and note["vet_hospital_id"] is not None

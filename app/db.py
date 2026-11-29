@@ -139,6 +139,10 @@ MIGRATIONS = [
     ("animals", "count", "INTEGER NOT NULL DEFAULT 1"),      # herd size for an unnamed group, 1 for a named animal
     ("animals", "updated_at", "REAL"),
     ("animals", "last_case_id", "INTEGER"),
+    ("animals", "name_en", "TEXT"),
+    ("cases", "demo", "INTEGER NOT NULL DEFAULT 0"),   # demo data (app/demo.py), removed with `python -m app.demo remove`          # the name in English letters ("செலஸ்டின்" -> "Celestine")
+    ("animals", "summary_json", "TEXT"),     # cached AI summary of the animal's history {local, en, lang}
+    ("animals", "summary_at", "REAL"),       # when it was made; remade when a case changes after this
     ("cases", "vet_hospital_id", "INTEGER REFERENCES vet_hospitals(id)"),  # the doctor this case is sent to
     ("vet_hospitals", "doctor_name", "TEXT"),
     ("messages", "sender", "TEXT"),            # out messages: NULL = PashuVaani, 'doctor' = the doctor's own reply
@@ -221,7 +225,7 @@ def get_or_create_animal(farmer_id: int, species: str) -> int:
 
 
 def apply_herd_update(farmer_id: int, species: str, name: str, update: str, count: int,
-                      case_id: int | None = None) -> int:
+                      case_id: int | None = None, name_en: str = "") -> int:
     """What the farmer said about an animal or group:
     update="set"    -> the farmer gave a number: the group now has `count` animals (named animal: 1)
     update="remove" -> sold or died: the named animal / the whole unnamed group is gone (count 0, kept for history)
@@ -233,6 +237,9 @@ def apply_herd_update(farmer_id: int, species: str, name: str, update: str, coun
         execute("UPDATE animals SET count=? WHERE id=?", (count, aid))
     elif name:  # a named animal mentioned again is back in the herd
         execute("UPDATE animals SET count=1 WHERE id=? AND count=0", (aid,))
+    name_en = (name_en or (name if name.isascii() else "")).strip()
+    if name and name_en:
+        execute("UPDATE animals SET name_en=? WHERE id=? AND (name_en IS NULL OR name_en='')", (name_en, aid))
     return aid
 
 

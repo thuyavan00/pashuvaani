@@ -45,15 +45,27 @@ made-up cases. Cases, animals and the message log come only from what the farmer
 - **Tests:** `uv run pytest` (the conversation is exercised with a scripted fake agent, so no API calls).
 - `ffmpeg` on the PATH is used for noise reduction and for encoding voice replies.
 
-### With Docker
+### With Docker (easiest)
+
+Needs only Docker Desktop. No Python or ffmpeg on your machine.
 
 ```bash
-cp .env.example .env
-docker compose up -d --build    # http://localhost:8000
+git clone https://github.com/thuyavan00/pashuvaani.git
+cd pashuvaani
+cp .env.example .env          # then paste your GEMINI_API_KEY (and SARVAM_API_KEY) into .env
+docker compose up --build     # open http://localhost:8000
 ```
 
-The database, voice notes and photos live in the `pashuvaani-data` volume (`/data`). Run a single replica:
-the 2-day check-in scheduler runs inside the app process.
+- **Keys:** `.env` is never committed, so each person adds their own keys. Without any key the app still
+  opens, but the AI replies and voice are off.
+- **First start:** creates Naveen, Thuyavan and Dr. Sanjeevi, and fills the district map with demo cases
+  across India (three outbreak alerts, plus one case for Thuyavan's cow Lakshmi). Set `PASHUVAANI_DEMO=0`
+  in `.env` before the first start to begin empty.
+- **Remove the demo cases:** `docker compose exec pashuvaani python -m app.demo remove`
+- **Another port:** `PASHUVAANI_PORT=8080 docker compose up` (set it in `.env` to keep it).
+- **Stop:** `docker compose down`. The database, voice notes and photos stay in the `pashuvaani-data`
+  volume; `docker compose down -v` wipes them and starts fresh next time.
+- Run a single replica: the 2-day check-in scheduler runs inside the app process.
 
 ## How a voice note flows
 
