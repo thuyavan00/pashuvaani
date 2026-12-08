@@ -90,11 +90,11 @@ async def _sarvam_stt(wav: Path, duration: float, client: httpx.AsyncClient) -> 
     return Transcription(text, lang, _heuristic_confidence(text, duration, prob), "sarvam", duration)
 
 
-async def _gemini_stt(wav: Path, duration: float) -> Transcription:
+async def _gemini_stt(wav: Path, duration: float, lang_hint: str | None = None) -> Transcription:
     """Gemini listens to the recording: transcript in the speaker's script plus the detected language."""
     from . import gemini
     try:
-        out = await gemini.transcribe(wav)
+        out = await gemini.transcribe(wav, lang_hint)
     except gemini.GeminiError as e:
         raise STTError(f"gemini: {e}") from e
     text = (out.get("transcript") or "").strip()
@@ -155,15 +155,14 @@ async def transcribe(src: Path, lang_hint: str | None = None) -> Transcription:
         wav = src
     errors = []
     async with httpx.AsyncClient() as client:
-        providers = []
-        if config.SARVAM_API_KEY:
-            providers.append(lambda: _sarvam_stt(wav, duration, client))
-        if config.GEMINI_API_KEY and not config.SARVAM_API_KEY:
-            providers.append(lambda: _gemini_stt(wav, duration))
-        if config.BHASHINI_URL and config.BHASHINI_KEY:
-            providers.append(lambda: _bhashini_stt(wav, duration, lang_hint or "hi", client))
-        if config.WHISPER_URL:
-            providers.append(lambda: _whisper_stt(wav, duration, client))
+        available = {
+            "gemini": (lambda: _gemini_stt(wav, duration, lang_hint)) if config.GEMINI_API_KEY else None,
+            "sarvam": (lambda: _sarvam_stt(wav, duration, client)) if config.SARVAM_API_KEY else None,
+            "bhashini": (lambda: _bhashini_stt(wav, duration, lang_hint or "hi", client))
+            if config.BHASHINI_URL and config.BHASHINI_KEY else None,
+            "whisper": (lambda: _whisper_stt(wav, duration, client)) if config.WHISPER_URL else None,
+        }
+        providers = [available[name] for name in config.STT_ORDER if available.get(name)]
         for p in providers:
             try:
                 return await p()

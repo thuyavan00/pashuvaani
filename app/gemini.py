@@ -174,7 +174,8 @@ async def generate_json(system: str, parts: list[dict[str, Any]], schema: dict[s
 TRANSCRIBE_SYSTEM = """\
 You transcribe short voice notes from livestock farmers in rural India. They may speak Hindi, Bhojpuri,
 Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English, or mix languages.
-- transcript: exactly what was said, in the speaker's own script (Devanagari, Tamil, Kannada, ...).
+- transcript: exactly what was said, in the script that language is normally written in (Devanagari,
+  Tamil, Kannada, ...). English is always written in English (Latin) letters, never transliterated.
   Do not translate and do not add anything. Empty if nothing intelligible was said.
 - language_code: the main language spoken. Bhojpuri ("बा", "हमार", "रउआ") is "bho", not "hi".
 - clear: false if it is mostly noise, silence, cut off, or you are unsure of the words.
@@ -191,6 +192,9 @@ TRANSCRIBE_SCHEMA = {
 }
 
 
-async def transcribe(audio_path: Path) -> dict[str, Any]:
-    return await generate_json(TRANSCRIBE_SYSTEM, [audio_part(audio_path), {"text": "Transcribe this voice note."}],
+async def transcribe(audio_path: Path, lang_hint: str | None = None) -> dict[str, Any]:
+    ask = "Transcribe this voice note."
+    if lang_hint:
+        ask += f" The speaker most likely uses language code '{lang_hint}', but trust what you hear."
+    return await generate_json(TRANSCRIBE_SYSTEM, [audio_part(audio_path), {"text": ask}],
                                TRANSCRIBE_SCHEMA, temperature=0.0)

@@ -1,19 +1,38 @@
+# One command: docker compose up --build   then open http://localhost:8000
+# Keys are optional. Without them the app still starts and shows "key not set" where a feature needs one.
+# To add keys: cp .env.example .env and fill it in (Compose reads .env automatically if it exists).
 services:
   pashuvaani:
     build: .
     image: pashuvaani:latest
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      # Set to 1 to enable /dev/run-followups (never on a public deployment)
-      PASHUVAANI_DEV: ${PASHUVAANI_DEV:-0}
-      # 1 = on the very first start (empty database), add the demo cases across India for the
-      # district map. Remove them later with: docker compose exec pashuvaani python -m app.demo remove
-      PASHUVAANI_DEMO: ${PASHUVAANI_DEMO:-1}
     ports:
-      - "${PASHUVAANI_PORT:-8000}:8000"
+      - "8000:8000"
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
+      GEMINI_THINKING: ${GEMINI_THINKING:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-}
+      SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-}
+      STT_ORDER: ${STT_ORDER:-}
+      BHASHINI_INFERENCE_URL: ${BHASHINI_INFERENCE_URL:-}
+      BHASHINI_API_KEY: ${BHASHINI_API_KEY:-}
+      BHASHINI_ASR_SERVICE_ID: ${BHASHINI_ASR_SERVICE_ID:-}
+      WHISPER_URL: ${WHISPER_URL:-}
+      WHISPER_API_KEY: ${WHISPER_API_KEY:-}
+      FOLLOWUP_DELAY_SECONDS: ${FOLLOWUP_DELAY_SECONDS:-}
+      MIN_STT_CONFIDENCE: ${MIN_STT_CONFIDENCE:-}
+      # 1 enables /dev/run-followups (never on a public deployment)
+      PASHUVAANI_DEV: ${PASHUVAANI_DEV:-0}
+      # 1 = on the very first start (empty database), add demo cases across India for the district map.
+      # Remove them later with: docker compose exec pashuvaani python -m app.demo remove
+      PASHUVAANI_DEMO: ${PASHUVAANI_DEMO:-1}
     volumes:
       - pashuvaani-data:/data   # SQLite database + voice notes + photos
 

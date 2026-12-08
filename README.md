@@ -39,7 +39,7 @@ made-up cases. Cases, animals and the message log come only from what the farmer
   automatically). Get a key at aistudio.google.com. The free tier allows only a few requests per minute,
   which is fine for a demo. Free-tier prompts may be used by Google to improve its products, so use a paid
   key before real farmers' voices go through it.
-- **Speech-to-text order:** Sarvam if set, then Gemini, then Bhashini / Whisper. If all are off, the
+- **Speech-to-text order:** Gemini if set, then Sarvam, then Bhashini / Whisper (change it with `STT_ORDER`). If all are off, the
   browser's own transcript (Chrome, Edge) is used. The recording is always saved for the doctor.
 - **Voice replies:** Sarvam Bulbul if the key is set, otherwise the browser's built-in voice.
 - **Tests:** `uv run pytest` (the conversation is exercised with a scripted fake agent, so no API calls).
@@ -52,8 +52,10 @@ Needs only Docker Desktop. No Python or ffmpeg on your machine.
 ```bash
 git clone https://github.com/thuyavan00/pashuvaani.git
 cd pashuvaani
-cp .env.example .env          # then paste your GEMINI_API_KEY (and SARVAM_API_KEY) into .env
-docker compose up --build     # open http://localhost:8000
+docker compose up --build     # open http://localhost:8000 (no keys or .env needed to start)
+
+# optional, to turn the AI and voice on:
+cp .env.example .env          # paste your GEMINI_API_KEY (and SARVAM_API_KEY), then run the command above again
 ```
 
 - **Keys:** `.env` is never committed, so each person adds their own keys. Without any key the app still
@@ -62,7 +64,7 @@ docker compose up --build     # open http://localhost:8000
   across India (three outbreak alerts, plus one case for Thuyavan's cow Lakshmi). Set `PASHUVAANI_DEMO=0`
   in `.env` before the first start to begin empty.
 - **Remove the demo cases:** `docker compose exec pashuvaani python -m app.demo remove`
-- **Another port:** `PASHUVAANI_PORT=8080 docker compose up` (set it in `.env` to keep it).
+- **Another port:** change `"8000:8000"` in `docker-compose.yml` to e.g. `"8080:8000"`.
 - **Stop:** `docker compose down`. The database, voice notes and photos stay in the `pashuvaani-data`
   volume; `docker compose down -v` wipes them and starts fresh next time.
 - Run a single replica: the 2-day check-in scheduler runs inside the app process.
@@ -73,7 +75,7 @@ docker compose up --build     # open http://localhost:8000
 mic in the app ─► recording + live words (browser speech recognition)
    │                     │
    ▼                     ▼
-server: ffmpeg denoise ─► Sarvam STT (→ Gemini → Bhashini → Whisper) ─► else the browser's transcript
+server: ffmpeg denoise ─► Gemini STT (→ Sarvam → Bhashini → Whisper) ─► else the browser's transcript
    │                                                     │ unclear → "please speak again"
    ▼                                                     ▼
 conversation state (per farmer) ─► Gemini (or Claude) turn (structured JSON, photo + glossary hints, known herd)
