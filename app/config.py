@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from contextvars import ContextVar
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -15,7 +17,7 @@ MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = Path(os.getenv("PASHUVAANI_DB", DATA_DIR / "pashuvaani.db"))
 
 # Speech
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "")
+_ENV_SARVAM_KEY = os.getenv("SARVAM_API_KEY", "")
 SARVAM_STT_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v4")      # detects the language itself
 SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
 SARVAM_TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh")        # a bulbul:v3 voice; see Sarvam's voice list
@@ -28,7 +30,7 @@ BHASHINI_KEY = os.getenv("BHASHINI_API_KEY", "")
 BHASHINI_ASR_SERVICE_ID = os.getenv("BHASHINI_ASR_SERVICE_ID", "")
 
 # LLM. Gemini (free tier works) is used when GEMINI_API_KEY is set; otherwise Claude.
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+_ENV_GEMINI_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
 # Flash-Lite answers in 1-3 s; full Flash is often overloaded on the free tier (60 s timeouts, 503s), so it is
 # only the backup. GEMINI_THINKING: how much the model thinks before answering (minimal/low/medium/high, "" = model default).
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
@@ -55,3 +57,18 @@ DEV_MODE = os.getenv("PASHUVAANI_DEV", "1") == "1"
 DEMO_ON_FIRST_START = os.getenv("PASHUVAANI_DEMO", "0") == "1"
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# ---- API keys: the server's own (environment), or one a visitor of a public demo typed into the app.
+# A visitor's key arrives with each request (X-Gemini-Key / X-Sarvam-Key headers, see main.py), is used only
+# for that request and never stored. `config.GEMINI_API_KEY` / `config.SARVAM_API_KEY` resolve to it.
+request_gemini_key: ContextVar[str] = ContextVar("request_gemini_key", default="")
+request_sarvam_key: ContextVar[str] = ContextVar("request_sarvam_key", default="")
+
+
+def __getattr__(name: str) -> str:
+    if name == "GEMINI_API_KEY":
+        return _ENV_GEMINI_KEY or request_gemini_key.get()
+    if name == "SARVAM_API_KEY":
+        return _ENV_SARVAM_KEY or request_sarvam_key.get()
+    raise AttributeError(name)

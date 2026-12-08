@@ -288,7 +288,9 @@ def api_status():
             "ai_provider": "gemini" if config.GEMINI_API_KEY else ("claude" if os.getenv("ANTHROPIC_API_KEY") else None),
             "server_stt": bool(config.SARVAM_API_KEY or config.GEMINI_API_KEY or config.WHISPER_URL
                                or (config.BHASHINI_URL and config.BHASHINI_KEY)),
-            "server_tts": bool(config.SARVAM_API_KEY)}
+            "server_tts": bool(config.SARVAM_API_KEY),
+            # keys set by whoever runs the server; when missing, visitors can add their own in the app
+            "own_keys": {"gemini": bool(config._ENV_GEMINI_KEY), "sarvam": bool(config._ENV_SARVAM_KEY)}}
 
 
 _notice_audio: dict[str, str | None] = {}

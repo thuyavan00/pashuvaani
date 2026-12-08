@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+# Live demo image (Render): the app plus a snapshot of the data (cases, chats, voice notes, photos).
+# The container's files reset on every restart, so the demo always comes back to this snapshot.
+
+FROM python:3.12-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+FROM python:3.12-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --create-home --uid 1000 pashu
+WORKDIR /app
+COPY --from=build /app/.venv /app/.venv
+COPY app ./app
+COPY web ./web
+COPY --chown=pashu:pashu data /home/pashu/data
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PASHUVAANI_DATA_DIR=/home/pashu/data \
+    PASHUVAANI_DEV=0
+USER pashu
+EXPOSE 10000
+# Render tells the app its port in $PORT. One worker: the check-in scheduler runs inside the app process.
+CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --proxy-headers --forwarded-allow-ips "*"

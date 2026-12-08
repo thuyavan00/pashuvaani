@@ -7,3 +7,6 @@ __pycache__/
 # local data backups and editor/launch settings
 data.backup*/
 .claude/
+
+# Render deploy repo (holds a copy of data/)
+deploy/live/

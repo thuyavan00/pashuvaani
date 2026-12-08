@@ -37,6 +37,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="PashuVaani", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def visitor_keys(request, call_next):
+    """On a public demo, a visitor may bring their own API keys (typed into the app, kept in their browser).
+    They are used for this request only: never stored, never logged."""
+    g = config.request_gemini_key.set(request.headers.get("x-gemini-key", "").strip()[:200])
+    s = config.request_sarvam_key.set(request.headers.get("x-sarvam-key", "").strip()[:200])
+    try:
+        return await call_next(request)
+    finally:
+        config.request_gemini_key.reset(g)
+        config.request_sarvam_key.reset(s)
 app.include_router(api_router)
 app.include_router(media_router)
 

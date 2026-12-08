@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=24`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=25`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
@@ -104,8 +104,15 @@ const initials = n => (n || "?").replace(/^Dr\.?\s*/, "").split(/\s+/).map(w => 
 const sp = s => { const x = SPECIES[s] || SPECIES.other; return [x[0], t(x[1]), t(x[2])]; };
 const tel = p => p ? `tel:${p.replace(/\s+/g, "")}` : null;
 
-async function api(path, opts) {
-  const r = await fetch(path, opts);
+/* ---------- API keys a visitor of the public demo can bring (kept in this browser only, sent with each request) */
+const KEY_STORE = { gemini: "pv-key-gemini", sarvam: "pv-key-sarvam" };
+const myKey = k => { try { return localStorage.getItem(KEY_STORE[k]) || ""; } catch { return ""; } };
+
+async function api(path, opts = {}) {
+  const headers = new Headers(opts.headers || {});
+  if (myKey("gemini")) headers.set("X-Gemini-Key", myKey("gemini"));
+  if (myKey("sarvam")) headers.set("X-Sarvam-Key", myKey("sarvam"));
+  const r = await fetch(path, { ...opts, headers });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json();
 }
@@ -126,12 +133,13 @@ function shell({ who, nav, active, main, side, bare, extra, pageClass }) {
           ${icon(n.icon)}<span>${esc(n.label)}</span>${n.count ? `<span class="count">${n.count}</span>` : ""}</a>`).join("")}
       </nav>
       ${extra || '<div class="spacer"></div>'}
+      ${role0() ? `<button class="btn keys-btn" id="keys-btn" type="button">🔑 ${esc(t("API keys"))}</button>` : ""}
       ${langPicker()}
       <a class="btn switch" href="#/">${icon("swap")} ${esc(t("Switch role"))}</a>
     </aside>
     <main id="view" tabindex="-1">
       <div class="page ${side ? "" : "single"} ${pageClass ? `${pageClass}-page` : ""}">
-        <div class="main-col">${main}</div>
+        <div class="main-col">${demoNotice()}${main}</div>
         ${side ? `<aside class="side-panel">${side}</aside>` : ""}
       </div>
     </main>`;
@@ -144,7 +152,50 @@ function langPicker() {
     <select id="ui-lang" aria-label="${esc(t("Language"))}">${Object.entries(UI_LANGS).map(([k, v]) =>
       `<option value="${k}" ${k === UI ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
 }
+const role0 = () => roleOf(location.hash);
+// On a public demo with no keys on the server and none added here, say so instead of failing quietly.
+function demoNotice() {
+  if (!status || status.ai) return "";
+  return `<div class="demo-notice">${icon("alert")}<div class="grow"><b>${esc(t("Live demo"))}</b>
+    ${esc(t("The app is running. Understanding messages and the voice replies need an API key: add a free Gemini key to try it."))}</div>
+    <button class="btn dark" type="button" data-open-keys>${esc(t("Add API key"))}</button></div>`;
+}
+
+function openKeys() {
+  const own = (status && status.own_keys) || {};
+  const field = (k, label, ph, link, linkText) => `<label class="key-field"><span>${esc(label)}${own[k] ? ` <em class="muted">· ${esc(t("already set on the server"))}</em>` : ""}</span>
+      <input name="${k}" type="password" autocomplete="off" spellcheck="false" placeholder="${esc(ph)}" value="${esc(myKey(k))}">
+      <a href="${link}" target="_blank" rel="noopener">${esc(linkText)}</a></label>`;
+  const d = document.createElement("dialog");
+  d.className = "keys-dialog";
+  d.innerHTML = `<form method="dialog">
+      <h2>🔑 ${esc(t("API keys"))}</h2>
+      <p class="muted">${esc(t("PashuVaani uses Gemini to understand the farmer and Sarvam for the Indian-language voice. Add your own keys to try the full app."))}</p>
+      ${field("gemini", t("Gemini API key (needed)"), "AIza…", "https://aistudio.google.com/apikey", t("Get a free key from Google AI Studio"))}
+      ${field("sarvam", t("Sarvam API key (optional, for the voice)"), "sk_…", "https://dashboard.sarvam.ai", t("Get a key from Sarvam"))}
+      <p class="muted small">${esc(t("Your keys stay in this browser and are sent only with your own requests. They are never saved on the server."))}</p>
+      <div class="row"><button class="btn" value="clear">${esc(t("Remove keys"))}</button><span class="grow"></span>
+        <button class="btn" value="cancel">${esc(t("Cancel"))}</button><button class="btn dark" value="save">${esc(t("Save"))}</button></div>
+    </form>`;
+  document.body.append(d);
+  d.addEventListener("close", () => {
+    const v = d.returnValue;
+    try {
+      for (const k of Object.keys(KEY_STORE)) {
+        const val = (d.querySelector(`input[name=${k}]`).value || "").trim();
+        if (v === "clear" || (v === "save" && !val)) localStorage.removeItem(KEY_STORE[k]);
+        else if (v === "save") localStorage.setItem(KEY_STORE[k], val);
+      }
+    } catch { /* private mode */ }
+    d.remove();
+    if (v === "save" || v === "clear") { status = null; route(); }
+  });
+  d.showModal();
+}
+
 function bindLangPicker() {
+  $("#keys-btn")?.addEventListener("click", openKeys);
+  document.querySelectorAll("[data-open-keys]").forEach(b => b.addEventListener("click", openKeys));
   $("#ui-lang")?.addEventListener("change", e => {
     const role = roleOf(location.hash);
     try { localStorage.setItem(`pv-ui-${role}`, e.target.value); } catch { /* private mode */ }
@@ -471,7 +522,7 @@ async function renderFarmerChat(fid, caseId) {
   const msgs = current ? caseMessages(f, current) : [];
   const note = talkState.farmerId === f.id ? talkState.note : "";
   const hint = t((live && f.stage && STAGE_HINT[f.stage]) || N("Tap the mic and speak in any language"));
-  const warn = !st.ai ? t("PashuVaani's AI is not connected yet (add GEMINI_API_KEY to .env), so it cannot understand messages.") : "";
+  const warn = !st.ai ? t("PashuVaani's AI is not connected yet, so it cannot understand messages. Tap \"API keys\" in the menu to add a key.") : "";
 
   const head = c
     ? `<div class="chat-head"><div><div class="tiny">${esc(live ? t("Ongoing conversation") : t("Conversation"))} · ${fmtDate(c.created_at)}</div>
@@ -1247,6 +1298,7 @@ async function route() {
   if (chatPoll) { clearInterval(chatPoll); chatPoll = null; }
   const role = roleOf(location.hash);
   await useLang(role ? roleLang(role) : "en");
+  await getStatus();
   try {
     if (!p.length) await renderChooser();
     else if (p[0] === "farmers") await renderFarmerPicker();
