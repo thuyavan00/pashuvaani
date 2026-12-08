@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=25`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=26`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
