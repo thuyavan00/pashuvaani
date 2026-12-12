@@ -7,8 +7,23 @@ four safe first-aid steps, and "call 1962" when it is an emergency. Each convers
 the doctor sees straight away. Two days later PashuVaani checks in. Suspected reportable diseases go onto
 the district outbreak map.
 
-There is no Telegram or WhatsApp: farmers talk to the app directly, so nothing else has to be installed or
-linked.
+Farmers who find an app too technical can skip it: they scan a QR code and just send voice notes in a chat
+app. Telegram is used for testing (free); WhatsApp (Meta Cloud API) is the same code path for production.
+Both go through exactly the same triage flow, and their cases land in the same doctor dashboard.
+
+### Talk on Telegram (testing)
+
+1. In Telegram, open **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`.
+2. Put the token it gives you in `.env`: `TELEGRAM_BOT_TOKEN=...` and restart the server.
+3. The welcome page and the farmer page now show a QR code. Scan it, tap **Start**, send a voice note.
+
+Long polling is the default, so this works on a laptop with no public URL. On a server set
+`TELEGRAM_MODE=webhook` and `PUBLIC_BASE_URL`. Only one copy of the server may poll the same bot.
+
+### WhatsApp (production)
+
+Set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_NUMBER`, `WHATSAPP_VERIFY_TOKEN` and
+`WHATSAPP_APP_SECRET`, and point Meta's webhook at `https://<your server>/whatsapp/webhook`.
 
 ## The three views
 

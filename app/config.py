@@ -36,7 +36,8 @@ BHASHINI_URL = _env("BHASHINI_INFERENCE_URL", "")
 BHASHINI_KEY = _env("BHASHINI_API_KEY", "")
 BHASHINI_ASR_SERVICE_ID = _env("BHASHINI_ASR_SERVICE_ID", "")
 # Speech-to-text: tried in this order, skipping any without a key
-STT_ORDER = [p.strip().lower() for p in _env("STT_ORDER", "gemini,sarvam,bhashini,whisper").split(",") if p.strip()]
+# Sarvam first: it answers in about 1 s and is trained on Indian languages; Gemini listening took 6-40 s in tests.
+STT_ORDER = [p.strip().lower() for p in _env("STT_ORDER", "sarvam,gemini,bhashini,whisper").split(",") if p.strip()]
 
 # LLM. Gemini (free tier works) is used when GEMINI_API_KEY is set; otherwise Claude.
 _ENV_GEMINI_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY", "")
@@ -45,7 +46,7 @@ _ENV_GEMINI_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY", "")
 GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-flash-lite-latest")
 GEMINI_FALLBACK_MODEL = _env("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")  # used when the main one is busy
 GEMINI_THINKING = _env("GEMINI_THINKING", "low")
-GEMINI_TIMEOUT = float(_env("GEMINI_TIMEOUT", "20"))   # seconds per model before trying the next one
+GEMINI_TIMEOUT = float(_env("GEMINI_TIMEOUT", "12"))   # seconds per model before trying the next one
 CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-opus-5-5")
 CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
 
@@ -55,10 +56,24 @@ CONVERSATION_TIMEOUT_SECONDS = int(_env("CONVERSATION_TIMEOUT_SECONDS", str(24 *
 MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "1.2"))
 MIN_STT_CONFIDENCE = float(_env("MIN_STT_CONFIDENCE", "0.45"))
 MAX_FOLLOWUP_QUESTIONS = 2
+ASK_FOR_PHOTO = _env("ASK_FOR_PHOTO", "1") == "1"   # ask once for a photo before reading the facts back
 MAX_CONFIRM_ATTEMPTS = 2
 OUTBREAK_RADIUS_KM = 10.0
 OUTBREAK_WINDOW_DAYS = 7
 OUTBREAK_MIN_CASES = 3
+
+# Chat apps: a farmer who finds the app too technical scans a QR code and just talks in a chat app.
+# Telegram is free and used for testing; WhatsApp (Meta Cloud API) is the production channel.
+TELEGRAM_BOT_TOKEN = _env("TELEGRAM_BOT_TOKEN", "")              # from @BotFather
+TELEGRAM_MODE = _env("TELEGRAM_MODE", "polling")                  # polling (no public URL needed) | webhook
+TELEGRAM_WEBHOOK_SECRET = _env("TELEGRAM_WEBHOOK_SECRET", "")
+PUBLIC_BASE_URL = _env("PUBLIC_BASE_URL", "")                     # e.g. https://pashuvaani.example.org (webhooks)
+WHATSAPP_TOKEN = _env("WHATSAPP_TOKEN", "")                       # Meta Cloud API access token
+WHATSAPP_PHONE_NUMBER_ID = _env("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_NUMBER = _env("WHATSAPP_NUMBER", "")                     # the number farmers write to, e.g. 919876543210
+WHATSAPP_VERIFY_TOKEN = _env("WHATSAPP_VERIFY_TOKEN", "")         # chosen by you, typed into Meta's webhook setup
+WHATSAPP_APP_SECRET = _env("WHATSAPP_APP_SECRET", "")             # checks that webhook calls really come from Meta
+WHATSAPP_API = _env("WHATSAPP_API", "https://graph.facebook.com/v21.0")
 
 # Dev: enables /dev/run-followups (send pending 2-day check-ins now)
 DEV_MODE = _env("PASHUVAANI_DEV", "1") == "1"
@@ -75,9 +90,31 @@ request_gemini_key: ContextVar[str] = ContextVar("request_gemini_key", default="
 request_sarvam_key: ContextVar[str] = ContextVar("request_sarvam_key", default="")
 
 
+# Backup keys: when a key hits its limit or stops working, the next one is used (GEMINI_API_KEY_2, _3, ...).
+_ENV_GEMINI_BACKUPS = [k for k in (_env("GEMINI_API_KEY_2", ""), _env("GEMINI_API_KEY_3", "")) if k]
+_ENV_SARVAM_BACKUPS = [k for k in (_env("SARVAM_API_KEY_2", ""), _env("SARVAM_API_KEY_3", "")) if k]
+
+
+def _unique(keys: list[str]) -> list[str]:
+    out: list[str] = []
+    for k in keys:
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
+def gemini_keys() -> list[str]:
+    """Every Gemini key to try, in order: the server's own, its backups, then a visitor's."""
+    return _unique([_ENV_GEMINI_KEY, *_ENV_GEMINI_BACKUPS, request_gemini_key.get()])
+
+
+def sarvam_keys() -> list[str]:
+    return _unique([_ENV_SARVAM_KEY, *_ENV_SARVAM_BACKUPS, request_sarvam_key.get()])
+
+
 def __getattr__(name: str) -> str:
     if name == "GEMINI_API_KEY":
-        return _ENV_GEMINI_KEY or request_gemini_key.get()
+        return (gemini_keys() or [""])[0]
     if name == "SARVAM_API_KEY":
-        return _ENV_SARVAM_KEY or request_sarvam_key.get()
+        return (sarvam_keys() or [""])[0]
     raise AttributeError(name)

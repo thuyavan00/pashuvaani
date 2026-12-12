@@ -180,6 +180,7 @@ a.tile:hover { background: var(--glass-3); }
   border-radius: var(--r-md); padding: 14px 16px; background: rgba(255, 255, 255, .5); border: 1px solid var(--line);
 }
 .stat span { display: block; font-size: 12.5px; color: var(--ink-3); }
+.stat span span { display: inline-block; }
 .stat b { display: block; font-size: 24px; font-weight: 600; margin-top: 2px; }
 .stat.red b { color: var(--red); } .stat.yellow b { color: var(--yellow); } .stat.green b { color: var(--green); }
 .mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
@@ -335,6 +336,165 @@ a.li:hover .v { text-decoration: underline; text-underline-offset: 3px; }
 #map { height: 520px; border-radius: 18px; overflow: hidden; }
 .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--ink-2); padding: 10px 8px 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .credit { margin-left: auto; color: var(--ink-3); }
+
+/* ------------------------------------------------ district: the official's own district */
+.seg { display: inline-flex; padding: 4px; gap: 4px; border-radius: 99px; background: var(--glass-2); border: 1px solid var(--line); }
+.seg a, .seg button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 0; background: none; border-radius: 99px; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
+.seg a .icon { width: 16px; height: 16px; }
+.seg a.on, .seg button.on { background: #232a3b; color: #fff; }
+.seg a:not(.on):hover, .seg button:not(.on):hover { background: rgba(255, 255, 255, .7); }
+
+/* the district picker */
+.dp-h { font-size: 15px; font-weight: 600; margin: 22px 0 10px; color: var(--ink-2); }
+.dp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.dp-card { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 14px 16px; border-radius: var(--r-md); cursor: pointer;
+  background: rgba(255, 255, 255, .62); border: 1px solid var(--line); font: inherit; color: var(--ink); transition: transform .15s ease, background .15s ease; }
+.dp-card:hover { background: #fff; transform: translateY(-1px); }
+.dp-card.on { outline: 2px solid #232a3b; }
+.dp-card b { font-size: 15.5px; font-weight: 600; }
+.dp-card span { font-size: 12.5px; color: var(--ink-3); }
+.dp-card .dp-n { margin-top: 6px; color: var(--ink-2); }
+.dp-card .dp-n i { font-style: normal; color: var(--red); font-weight: 600; }
+.dp-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.dp-pick select { min-width: 200px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, .85); font: inherit; font-size: 14px; color: var(--ink); }
+
+/* the district page */
+.dh-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 14px; }
+.dh-stats .stat { padding: 12px 14px; }
+.dh-stats .stat b { font-size: 22px; }
+.dh-stats .stat > span:last-child { font-size: 11.5px; }
+.dh-stats .stat.hot b { color: var(--red); }
+.dh-herd { letter-spacing: .02em; }
+.dh-alert { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 10px; padding: 10px 14px; border-radius: 14px; cursor: pointer; text-align: left;
+  background: rgba(210, 72, 72, .09); border: 1px solid rgba(210, 72, 72, .25); color: var(--red); font: inherit; font-size: 13.5px; }
+.dh-alert .icon { width: 17px; height: 17px; flex: none; }
+.dh-alert span { margin-left: auto; font-weight: 600; font-size: 12.5px; }
+.dh-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.dh-mapcard { position: relative; border-radius: 22px; overflow: hidden; border: 1px solid var(--line); background: #eef0f5; box-shadow: var(--shadow-sm); }
+.dh-map { height: max(480px, calc(100vh - 330px)); background: #eef0f5; }
+.dh-map.sat { background: #0f1622; }
+.dh-tools { position: absolute; z-index: 500; top: 12px; right: 12px; display: flex; gap: 8px; }
+.dh-tools .seg { background: rgba(255, 255, 255, .92); box-shadow: var(--shadow-sm); }
+.dh-tools .btn { background: rgba(255, 255, 255, .92); box-shadow: var(--shadow-sm); font-size: 13px; padding: 7px 12px; min-height: 0; }
+.dh-tools .btn .icon { width: 15px; height: 15px; }
+.dh-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; font-size: 12px; color: var(--ink-2); background: rgba(255, 255, 255, .9); border-top: 1px solid var(--line); }
+.dh-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.dh-key { width: 14px; height: 14px; border-radius: 50%; border: 3px solid #b8bfcc; background: #fff; display: inline-grid; place-items: center; font-size: 8px; }
+.dh-key.doc { width: auto; height: auto; border: 0; background: none; font-size: 13px; }
+.dh-line { width: 22px; border-top: 3px dotted #4a64c8; }
+.dh-legend .ring { width: 13px; height: 13px; border-radius: 50%; border: 2px dashed #d24848; background: rgba(210, 72, 72, .1); }
+.dh-empty { position: absolute; z-index: 450; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 18px; border-radius: 14px;
+  background: rgba(255, 255, 255, .95); box-shadow: var(--shadow-sm); font-size: 14px; color: var(--ink-2); text-align: center; max-width: 80%; }
+
+/* map markers: a round farm badge, ringed in the colour of its most urgent open case */
+.dh-farm { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 19px; line-height: 1;
+  background: #fff; border: 3.5px solid #b8bfcc; box-shadow: 0 3px 10px rgba(20, 28, 48, .28); cursor: pointer; transition: transform .15s ease; }
+.dh-farm i { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #232a3b; color: #fff;
+  font: 600 11px/18px Inter, sans-serif; font-style: normal; text-align: center; border: 2px solid #fff; }
+.u-red, .dh-key.u-red { border-color: var(--red) !important; }
+.u-yellow, .dh-key.u-yellow { border-color: #e0a820 !important; }
+.u-green, .dh-key.u-green { border-color: var(--green) !important; }
+.dh-farm.u-red { box-shadow: 0 0 0 5px rgba(210, 72, 72, .22), 0 3px 10px rgba(20, 28, 48, .28); }
+.dh-farm:hover { transform: scale(1.1); }
+.dh-farm.on { transform: scale(1.22); outline: 3px solid #232a3b; outline-offset: 2px; }
+.dh-group { width: 46px; height: 46px; display: flex; flex-direction: column; gap: 0; font: 700 16px/1 Inter, sans-serif; color: #232a3b; }
+.dh-group small { font-size: 9px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; margin-top: 1px; }
+.dh-farm.sm { width: 34px; height: 34px; font-size: 16px; border-width: 3px; flex: none; box-shadow: none; cursor: inherit; }
+.dh-farm.sm.doc { border-color: #5a7fb5; background: #eef3ff; }
+.dh-doc { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 99px; background: #fff; border: 2px solid #5a7fb5;
+  box-shadow: 0 3px 10px rgba(20, 28, 48, .25); white-space: nowrap; cursor: pointer; }
+.dh-doc span { width: 22px; height: 22px; border-radius: 50%; background: #e8f0ff; display: grid; place-items: center; font-size: 13px; }
+.dh-doc b { font: 600 12px Inter, sans-serif; color: #2b3a66; }
+.leaflet-tooltip.dh-nlabel { background: none; border: 0; box-shadow: none; padding: 0; color: #7d8398; font: 600 11.5px Inter, sans-serif;
+  letter-spacing: .04em; text-transform: uppercase; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.dh-map.sat .leaflet-tooltip.dh-nlabel { color: #d9deea; text-shadow: 0 0 3px #000; }
+.leaflet-tooltip.dh-nlabel::before { display: none; }
+.leaflet-tooltip.dh-tip { border-radius: 12px; padding: 8px 12px; font: 12.5px/1.45 Inter, sans-serif; border: 0; box-shadow: 0 8px 24px rgba(20, 28, 48, .2); }
+.leaflet-tooltip.dh-tip .dot { display: inline-block; }
+
+/* the 3D district */
+.d3 { position: relative; height: max(500px, calc(100vh - 300px)); background: linear-gradient(#cfe0ee, #e9efe2); overflow: hidden; touch-action: none; }
+.d3 canvas { display: block; }
+.d3-labels { position: absolute !important; inset: 0; }
+.d3-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-2); font-size: 14px; }
+.d3-help { position: absolute; z-index: 5; left: 12px; bottom: 54px; padding: 6px 12px; border-radius: 99px; background: rgba(255, 255, 255, .85); font-size: 12px; color: var(--ink-2); pointer-events: none; }
+.dh-tools { flex-wrap: wrap; justify-content: flex-end; max-width: 70%; }
+.dh-tools .dh-zone { color: var(--red); }
+.d3-place { font: 600 11.5px Inter, sans-serif; color: #4d5468; letter-spacing: .03em; text-shadow: 0 0 4px #fff, 0 0 4px #fff, 0 0 2px #fff; pointer-events: none; white-space: nowrap; }
+.d3-place.town { font-size: 15px; font-weight: 700; color: #232a3b; letter-spacing: .06em; text-transform: uppercase; }
+.d3-farm { display: flex; flex-direction: column; align-items: center; padding: 4px 10px 5px; border-radius: 12px; border: 0; border-bottom: 3px solid #b8bfcc;
+  background: rgba(255, 255, 255, .94); box-shadow: 0 4px 14px rgba(20, 28, 48, .22); font: inherit; color: var(--ink); white-space: nowrap; cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease; pointer-events: auto; }
+.d3-farm b { font-size: 12.5px; font-weight: 600; display: inline; }
+.d3-farm span { font-size: 10.5px; color: var(--ink-3); }
+.d3-farm .dot { display: none; }
+.d3-farm.u-red { border-bottom-color: var(--red); } .d3-farm.u-red span { color: var(--red); font-weight: 600; }
+.d3-farm.u-yellow { border-bottom-color: #e0a820; } .d3-farm.u-green { border-bottom-color: var(--green); }
+.d3-farm:hover, .d3-farm.on { transform: translateY(-3px) scale(1.06); box-shadow: 0 8px 22px rgba(20, 28, 48, .3); }
+.d3-farm.on { outline: 2px solid #232a3b; }
+.d3-farm.far { padding: 3px 8px; }
+.d3-farm.far span { display: none; }
+.d3-doc { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 99px; background: #fff; border: 2px solid #5a7fb5;
+  box-shadow: 0 4px 12px rgba(20, 28, 48, .22); font: inherit; white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.d3-doc .ic { width: 22px; height: 22px; border-radius: 50%; background: #e8f0ff; display: grid; place-items: center; font-size: 13px; }
+.d3-doc b { font-size: 12px; font-weight: 600; color: #2b3a66; }
+.d3-zone { display: flex; flex-direction: column; align-items: center; padding: 6px 12px; border-radius: 12px; border: 1px solid rgba(210, 72, 72, .4);
+  background: rgba(255, 240, 240, .94); color: var(--red); font: inherit; white-space: nowrap; cursor: pointer; pointer-events: auto; box-shadow: 0 4px 14px rgba(210, 72, 72, .25); }
+.d3-zone b { font-size: 12.5px; } .d3-zone span { font-size: 11px; color: #9a4040; }
+.d3-van { padding: 3px 9px; border-radius: 99px; background: rgba(35, 42, 59, .86); color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.d3-van b { font-weight: 600; }
+@media (max-width: 1000px) { .d3 { height: 62vh; min-height: 400px; } }
+@media (max-width: 600px) { .d3-help { display: none; } .dh-tools { left: 10px; max-width: none; } }
+
+/* the side list and card */
+.dh-side { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 22px; background: rgba(255, 255, 255, .62); border: 1px solid var(--line);
+  max-height: calc(max(500px, calc(100vh - 300px)) + 44px); overflow: auto; }
+.dh-side h3 { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; margin: 4px 2px 0; }
+.dh-filters { gap: 6px; }
+.dh-filters .chip { padding: 6px 11px; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+.dh-list { display: flex; flex-direction: column; }
+.dh-li { display: flex; gap: 10px; align-items: center; width: 100%; padding: 9px 6px; border: 0; border-bottom: 1px solid rgba(90, 95, 120, .12);
+  background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: 10px; }
+.dh-li:hover { background: rgba(255, 255, 255, .8); }
+.dh-li .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dh-li b { font-size: 14px; font-weight: 600; }
+.dh-li .k, .dh-side .k { font-size: 12px; color: var(--ink-3); }
+.dh-li .k2 { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dh-none { padding: 10px 4px; }
+.dh-card { display: flex; flex-direction: column; gap: 14px; }
+.dh-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dh-doclink { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, .7); border: 1px solid var(--line); font: inherit; cursor: pointer; }
+
+/* the farmer / doctor card contents */
+.v3d-card-head { display: flex; gap: 12px; align-items: center; }
+.v3d-card-head .initials { width: 40px; height: 40px; font-size: 14px; flex: none; }
+.v3d-card-head .grow { flex: 1; min-width: 0; }
+.v3d-card-head b { font-size: 16px; }
+.v3d-card-head .btn.icon-only { width: 32px; height: 32px; min-height: 0; font-size: 13px; }
+.v3d-sec { display: flex; flex-direction: column; gap: 6px; }
+.v3d-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.v3d-chip { padding: 4px 10px; border-radius: 99px; background: rgba(255, 255, 255, .85); border: 1px solid var(--line); font-size: 12.5px; }
+.v3d-case {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; text-align: left; width: 100%;
+  background: rgba(255, 255, 255, .7); border: 1px solid var(--line); font: inherit; color: inherit; cursor: pointer;
+}
+.v3d-case:hover { background: #fff; }
+.v3d-case .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.v3d-case b { font-size: 13.5px; font-weight: 600; }
+.v3d-doc { font-size: 13.5px; }
+.v3d-warn { color: var(--red); font-weight: 600; }
+@media (max-width: 1280px) { .dh-stats { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 1000px) {
+  .dh-body { grid-template-columns: 1fr; }
+  .dh-map { height: 62vh; min-height: 380px; }
+  .dh-side { max-height: none; }
+}
+@media (max-width: 600px) {
+  .dh-stats { grid-template-columns: repeat(2, 1fr); }
+  .dh-tools { left: 54px; right: 10px; top: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .dh-tools .btn { padding: 7px 10px; }
+}
 .leaflet-popup-content-wrapper { border-radius: 14px; }
 .leaflet-container { font: inherit; }
 
@@ -612,3 +772,25 @@ a.li:hover .v { text-decoration: underline; text-underline-offset: 3px; }
 .keys-dialog .small { font-size: 12.5px; }
 .keys-dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
 .keys-dialog .row .grow { flex: 1; }
+/* the 3D view's buttons sit in a bar above it, so they never cover the district */
+.dh-mapcard:has(.d3) { display: flex; flex-direction: column; }
+.dh-mapcard:has(.d3) .dh-tools { position: static; order: -1; max-width: none; justify-content: flex-start; padding: 10px 12px; gap: 8px;
+  background: rgba(255, 255, 255, .92); border-bottom: 1px solid var(--line); }
+.dh-mapcard:has(.d3) .dh-tools .btn { box-shadow: none; border: 1px solid var(--line); }
+.dh-legend .dh-route { width: 18px; height: 4px; border-radius: 2px; background: rgba(61, 111, 217, .6); }
+
+/* ---- chat apps: scan a QR code and talk on Telegram / WhatsApp */
+.chat-apps { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; margin: 26px 0 8px; padding: 22px 26px;
+  border-radius: 22px; background: var(--card, #fff); box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 10px 30px rgba(30,40,60,.06); }
+.chat-apps .ca-text { flex: 1 1 320px; }
+.chat-apps h2 { font-size: 21px; font-weight: 600; margin: 0 0 6px; }
+.chat-apps p { margin: 0; color: var(--ink-2); max-width: 560px; }
+.chat-apps .ca-codes { display: flex; gap: 18px; flex-wrap: wrap; }
+.chat-apps .ca-code { display: grid; justify-items: center; gap: 4px; padding: 12px; border-radius: 16px;
+  background: #fff; border: 1px solid rgba(0,0,0,.08); color: inherit; text-decoration: none; }
+.chat-apps .ca-code:hover { box-shadow: 0 6px 18px rgba(30,40,60,.10); }
+.chat-apps .ca-code img { width: 168px; height: 168px; image-rendering: pixelated; }
+.chat-apps .ca-code span { font-size: 13px; color: var(--ink-2); }
+.chat-apps .ca-status { margin-top: 12px; font-size: 14px; color: var(--ink-2); }
+.chat-apps .ca-status.on { color: #15803d; font-weight: 600; }
+.chat-apps .ca-code img { width: 200px; height: 200px; }

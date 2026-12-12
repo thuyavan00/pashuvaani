@@ -86,13 +86,30 @@ def audio_part(path: Path) -> dict[str, Any]:
 OVERLOADED = {500, 502, 503, 504}   # Google is busy ("high demand"): retry, then try the lighter model
 
 
+_good_key = 0   # index of the key that worked last; a used-up key is skipped until the server restarts
+KEY_PROBLEM = {401, 403, 429}
+
+
 async def _post(model: str, body: dict[str, Any], timeout: float) -> httpx.Response:
-    try:
-        async with httpx.AsyncClient() as client:
-            return await client.post(f"{BASE}/{model}:generateContent", json=body, timeout=timeout,
-                                     headers={"x-goog-api-key": config.GEMINI_API_KEY})
-    except httpx.HTTPError as e:   # timeouts often have an empty message, so name the error type
-        raise GeminiError(f"network: {type(e).__name__} {e}".strip()) from e
+    """One request, with the first key that is not used up. 429 (limit reached), 401/403 (key refused):
+    the next backup key is tried straight away, so the farmer does not wait for a limit to clear."""
+    global _good_key
+    keys = config.gemini_keys()
+    r = None
+    for i in range(len(keys)):
+        idx = (_good_key + i) % len(keys)
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.post(f"{BASE}/{model}:generateContent", json=body, timeout=timeout,
+                                      headers={"x-goog-api-key": keys[idx]})
+        except httpx.HTTPError as e:   # timeouts often have an empty message, so name the error type
+            raise GeminiError(f"network: {type(e).__name__} {e}".strip()) from e
+        if r.status_code not in KEY_PROBLEM or i == len(keys) - 1:
+            if r.status_code not in KEY_PROBLEM:
+                _good_key = idx
+            return r
+        log.warning("Gemini key %d of %d answered %s; trying the next key", idx + 1, len(keys), r.status_code)
+    return r  # type: ignore[return-value]
 
 
 def _no_thinking_support(r: httpx.Response) -> bool:

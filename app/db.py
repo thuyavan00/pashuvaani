@@ -106,6 +106,17 @@ CREATE TABLE IF NOT EXISTS notes (              -- a farmer asks PashuVaani to t
     created_at REAL NOT NULL,
     read_at REAL
 );
+CREATE TABLE IF NOT EXISTS chat_links (            -- a Telegram/WhatsApp chat that belongs to a farmer's profile
+    chat_channel TEXT PRIMARY KEY,                -- "tg:<chat id>"
+    farmer_channel TEXT NOT NULL,                 -- the farmer's own channel_id, e.g. "app:naveen"
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_texts (            -- the words of a voice reply sent in Telegram/WhatsApp
+    key TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbreak_alerts (
     id INTEGER PRIMARY KEY,
     disease TEXT NOT NULL,
@@ -136,6 +147,7 @@ def connect() -> sqlite3.Connection:
 
 # Columns added after the first release. ALTER TABLE keeps existing databases working.
 MIGRATIONS = [
+    ("farmers", "link_code", "TEXT"),                         # secret part of the farmer's own Telegram QR code
     ("animals", "count", "INTEGER NOT NULL DEFAULT 1"),      # herd size for an unnamed group, 1 for a named animal
     ("animals", "updated_at", "REAL"),
     ("animals", "last_case_id", "INTEGER"),
@@ -145,6 +157,7 @@ MIGRATIONS = [
     ("animals", "summary_at", "REAL"),       # when it was made; remade when a case changes after this
     ("cases", "vet_hospital_id", "INTEGER REFERENCES vet_hospitals(id)"),  # the doctor this case is sent to
     ("vet_hospitals", "doctor_name", "TEXT"),
+    ("vet_hospitals", "demo", "INTEGER NOT NULL DEFAULT 0"),   # demo doctors (app/demo.py): never sent real cases
     ("messages", "sender", "TEXT"),            # out messages: NULL = PashuVaani, 'doctor' = the doctor's own reply
     ("messages", "tts_path", "TEXT"),          # doctor reply spoken in the farmer's language
     ("messages", "read_at", "REAL"),           # doctor reply: when the farmer heard or opened it

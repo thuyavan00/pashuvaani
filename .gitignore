@@ -10,3 +10,6 @@ data.backup*/
 
 # Render deploy repo (holds a copy of data/)
 deploy/live/
+
+# guideline PDFs (76 MB) stay local; guidelines/SOURCES.md lists where to download them
+guidelines/*.pdf

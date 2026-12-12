@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=26`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=78`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
@@ -79,6 +79,7 @@ const ICONS = {
   paw: '<circle cx="6.5" cy="9.5" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="17.5" cy="9.5" r="2"/><path d="M12 12c-3 0-6 3.5-6 6.5 0 1.5 1.2 2.5 2.7 2.5 1.2 0 2.1-.7 3.3-.7s2.1.7 3.3.7c1.5 0 2.7-1 2.7-2.5 0-3-3-6.5-6-6.5z"/>',
   send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  village: '<path d="M2 21h20"/><path d="M4 21v-7l5-4 5 4v7"/><path d="M8 21v-3h2v3"/><path d="M17 21v-6"/><circle cx="17" cy="11" r="3.5"/>',
 };
 const icon = (n) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
@@ -680,7 +681,7 @@ async function alertCards(alerts, href) {
 async function renderChooser() {
   screen = {};
   const [farmers, doctors, map] = await Promise.all([api("/api/farmers"), api("/api/doctors"), api("/api/map?days=30")]);
-  const districts = new Set(doctors.map(d => d.district)).size;
+  const districts = new Set(map.cases.map(c => c.district).filter(Boolean)).size;
   shell({ bare: true, main: `<div class="chooser">
     <a class="brand" href="#/"><span class="logo">🐄</span> PashuVaani</a>
     <h1>Welcome</h1>
@@ -703,8 +704,8 @@ async function renderChooser() {
       <a class="role-card" href="#/district">
         <div class="art">🗺️</div>
         <h2>District official</h2>
-        <p>All cases on the map, with outbreak alerts for reportable diseases.</p>
-        <ul><li>Every case in the last 30 days on one map</li><li>Busiest areas, ranked by number of cases</li><li>Outbreak zones (3+ cases, 10 km, 7 days)</li></ul>
+        <p>Kanchipuram district in 3D: every farm with its animals, open cases, the doctors driving out and the outbreak zones.</p>
+        <ul><li>Fly in to a farm and see its herd</li><li>Which doctor attends which farmer, and who has none</li><li>Outbreak zones (3+ cases, 10 km, 7 days)</li></ul>
         <div class="go"><span>${map.alerts.length} active alert${map.alerts.length === 1 ? "" : "s"} · ${districts} districts</span><span class="arrow">${icon("right")}</span></div>
       </a>
     </div>
@@ -758,8 +759,31 @@ function farmerNav(f, active) {
       { key: "log", href: `${base}/log`, icon: "clock", label: t("Message log") },
       { key: "animals", href: `${base}/animals`, icon: "paw", label: t("My animals") },
       { key: "cases", href: `${base}/cases`, icon: "clipboard", label: t("My cases") },
+      { key: "telegram", href: `${base}/telegram`, icon: "phone", label: t("Talk on Telegram") },
     ],
   };
+}
+
+// ---- the farmer's own Telegram QR code: scanning it links that Telegram chat to this profile
+async function renderFarmerTelegram(fid) {
+  const [f, tg] = await Promise.all([api(`/api/farmers/${fid}`), api(`/api/farmers/${fid}/telegram`)]);
+  screen = {};
+  const body = !tg.enabled
+    ? `<p class="note">${esc(t("Telegram chat is not connected yet: add TELEGRAM_BOT_TOKEN to .env and restart."))}</p>`
+    : `<section class="chat-apps">
+        <div class="ca-text">
+          <h2>${esc(t("No app needed: just send a voice note"))}</h2>
+          <p>${esc(t("Scan this code with your phone camera and tap Start. Choose your language, then speak about your animal. PashuVaani answers with a voice note, and everything appears here in your profile too."))}</p>
+          <p class="ca-status ${tg.linked ? "on" : ""}">${tg.linked ? "✅ " + esc(t("Your Telegram is connected to this profile")) : esc(t("Not connected yet"))}</p>
+        </div>
+        <div class="ca-codes"><a class="ca-code" href="${esc(tg.link)}" target="_blank" rel="noopener">
+          <img src="/api/farmers/${f.id}/telegram/qr.svg" alt="${esc(t("QR code to chat with PashuVaani on {app}", { app: "Telegram" }))}" width="200" height="200">
+          <b>Telegram</b><span>@${esc(tg.username)}</span>
+        </a></div>
+      </section>`;
+  shell({ ...farmerNav(f, "telegram"),
+    main: `<div class="page-title"><div><h1>${esc(t("Talk on Telegram"))}</h1>
+      <div class="sub">${esc(t("For farmers who find the app too technical: the same PashuVaani, in Telegram."))}</div></div></div>${body}` });
 }
 
 async function renderFarmerLog(fid) {
@@ -1243,18 +1267,19 @@ async function renderMapPage({ navData, base, vetId, params, title, sub }) {
     const d = (districts[c.district || t("Unknown")] ||= { red: 0, yellow: 0, green: 0, total: 0, reportable: 0 });
     d.total++; if (c.urgency) d[c.urgency]++; if (c.reportable_disease) d.reportable++;
   });
-  const chips = `<div class="chips"><a class="chip" aria-pressed="${!district}" href="${base}${vetId ? "/map" : ""}">${esc(t("All districts"))}</a>
-    ${Object.keys(districts).sort().map(n => `<a class="chip" aria-pressed="${district === n}" href="${base}${vetId ? "/map" : ""}?district=${encodeURIComponent(n)}">${esc(n)}</a>`).join("")}</div>`;
+  const chips = `<div class="chips"><a class="chip" aria-pressed="${!district}" href="${base}/map">${esc(t("All districts"))}</a>
+    ${Object.keys(districts).sort().map(n => `<a class="chip" aria-pressed="${district === n}" href="${base}/map?district=${encodeURIComponent(n)}">${esc(n)}</a>`).join("")}</div>`;
   const reportable = cases.filter(c => c.reportable_disease);
   shell({ ...navData,
     main: `
-      <div class="page-title"><div><h1>${esc(t(title))}</h1><div class="sub">${esc(t(sub))}</div></div></div>
-      ${await alertCards(data.alerts, `${base}${vetId ? "/map" : ""}?focus=alerts`)}
+      <div class="page-title"><div><h1>${esc(t(title))}</h1><div class="sub">${esc(t(sub))}</div></div>
+        </div>
+      ${await alertCards(data.alerts, `${base}/map?focus=alerts`)}
       ${vetId ? "" : chips}
       <div class="map-card"><div id="map" role="application" aria-label="${esc(t("Map of cases"))}"></div>
         <div class="legend"><span><span class="dot red"></span>${esc(t("Red"))}</span><span><span class="dot yellow"></span>${esc(t("Yellow"))}</span><span><span class="dot green"></span>${esc(t("Green"))}</span>
           <span>▢ ${esc(t("vet hospital"))}</span><span>◯ ${esc(t("outbreak zone (10 km)"))}</span><span>${esc(t("Bigger dot = reportable disease"))}</span><span class="credit">© OpenStreetMap</span></div></div>
-      ${vetId ? "" : `<div class="stats">${Object.entries(districts).sort().map(([n, d]) => `<a class="stat" href="${base}?district=${encodeURIComponent(n)}">
+      ${vetId ? "" : `<div class="stats">${Object.entries(districts).sort().map(([n, d]) => `<a class="stat" href="${base}/map?district=${encodeURIComponent(n)}">
         <span>${esc(n)}</span><b>${d.total}</b><span><span class="dot red"></span> ${d.red} · <span class="dot yellow"></span> ${d.yellow} · <span class="dot green"></span> ${d.green}</span></a>`).join("")}
         <div class="stat"><span>${esc(t("Reportable cases"))}</span><b>${data.cases.filter(c => c.reportable_disease).length}</b><span>${esc(t("last 30 days"))}</span></div></div>`}`,
     side: `
@@ -1291,23 +1316,199 @@ async function renderMapPage({ navData, base, vetId, params, title, sub }) {
   else mapInstance.setView([21, 79], 5);
 }
 
-function districtNav(active, alertCount) {
+/* ------------------------------------------------------------------ district: the official's own district */
+
+// A district official (district animal husbandry officer) looks after one district: here Kanchipuram, the pilot
+// district. They see only that district: its farms, their animals, open cases, the doctors and outbreaks.
+
+const URG_RANK = { red: 3, yellow: 2, green: 1 };
+const worstOf = cases => cases.slice().sort((a, b) => (URG_RANK[b.urgency] || 0) - (URG_RANK[a.urgency] || 0))[0];
+const animalName = a => (english() ? a.name_en || a.name : a.name || a.name_en);
+const emojiOf = sp => (SPECIES[sp] || SPECIES.other)[0];
+function herdChips(animals) {
+  return animals.map(a => {
+    const [emoji, one, many] = SPECIES[a.species] || SPECIES.other;
+    return `<span class="v3d-chip">${emoji} ${a.name ? esc(animalName(a)) : (a.count || 1) > 1 ? `${esc(t(many))} × ${a.count}` : esc(t(one))}</span>`;
+  }).join("");
+}
+function herdTotals(animals) {   // { cow: 3, goat: 5 }
+  const n = {};
+  animals.forEach(a => { n[a.species] = (n[a.species] || 0) + (a.count || 1); });
+  return n;
+}
+const herdLine = animals => Object.entries(herdTotals(animals)).map(([sp, n]) => `${emojiOf(sp)} ${n}`).join("  ");
+
+function districtFarmCard(f, docs) {
+  const open = f.cases.filter(c => c.open);
+  const doctors = [...new Set(open.map(c => c.vet_hospital_id).filter(Boolean))].map(id => docs.find(d => d.id === id)).filter(Boolean);
+  const kmTo = d => f.doctor_km?.[d.id];
+  return `
+    <div class="v3d-card-head"><div class="initials">${esc(initials(f.name || "?"))}</div>
+      <div class="grow"><b>${esc(f.name || t("Farmer"))}</b><div class="k">${esc([f.village, f.district].filter(Boolean).join(", "))}${f.language ? ` · ${esc(t("speaks {lang}", { lang: langName(f.language) || "—" }))}` : ""}</div></div>
+      <button class="btn icon-only" type="button" data-dh-back aria-label="${esc(t("Close"))}">✕</button></div>
+    <div class="v3d-sec"><div class="k">${esc(t("Animals"))}</div><div class="v3d-chips">${herdChips(f.animals) || `<span class="k">${esc(t("None told yet"))}</span>`}</div></div>
+    <div class="v3d-sec"><div class="k">${esc(t("Cases"))}</div>
+      ${f.cases.map(c => `<a class="v3d-case" href="#/district/case/${c.id}"><span class="dot ${esc(c.urgency || "")}"></span>
+        <span class="grow"><b>${esc(conditionOf(c))}</b><span class="k">${esc(animalLabel(c))} · ${esc(statusLabel(c.status))} · ${ago(c.created_at)}</span></span>
+        ${c.reportable_disease ? `<span class="badge alert">${esc(disease(c.reportable_disease))}</span>` : ""}</a>`).join("") || `<div class="k">${esc(t("No cases in the last 30 days."))}</div>`}</div>
+    <div class="v3d-sec"><div class="k">${esc(t("Doctor attending"))}</div>
+      ${doctors.length ? doctors.map(d => `<button type="button" class="v3d-doc dh-doclink" data-doc="${d.id}">🩺 <b>${esc(d.doctor_name || d.name)}</b>${kmTo(d) != null ? `<span class="k"> · ${esc(t("{km} km away", { km: Math.round(kmTo(d)) }))}</span>` : ""}</button>`).join("")
+        : open.length ? `<div class="v3d-doc v3d-warn">${esc(t("No doctor assigned yet"))}</div>` : `<div class="k">${esc(t("No open case"))}</div>`}</div>
+    <div class="dh-actions">${f.phone ? `<a class="btn call" href="${tel(f.phone)}">${icon("phone")} ${esc(t("Call"))}</a>` : ""}
+      <a class="btn dark" href="#/district/farmer/${f.id}">${esc(t("Open farmer"))} ${icon("right")}</a></div>`;
+}
+
+function districtDoctorCard(d, farmers) {
+  const theirs = farmers.filter(f => d.farmer_ids.includes(f.id));
+  return `
+    <div class="v3d-card-head"><div class="initials">🩺</div>
+      <div class="grow"><b>${esc(d.doctor_name || d.name)}</b><div class="k">${esc(hospLabel(d))}${d.district ? ` · ${esc(d.district)}` : ""}</div></div>
+      <button class="btn icon-only" type="button" data-dh-back aria-label="${esc(t("Close"))}">✕</button></div>
+    <div class="v3d-sec"><div class="k">${esc(t("Attending"))}</div>
+      ${theirs.map(f => { const w = worstOf(f.cases.filter(c => c.open && c.vet_hospital_id === d.id)); return `<button class="v3d-case" type="button" data-farm="${f.id}"><span class="dot ${esc(w?.urgency || "")}"></span>
+        <span class="grow"><b>${esc(f.name)}</b><span class="k">${esc(f.village || "")}${f.doctor_km?.[d.id] != null ? ` · ${esc(t("{km} km away", { km: Math.round(f.doctor_km[d.id]) }))}` : ""}${w ? ` · ${esc(conditionOf(w))}` : ""}</span></span></button>`; }).join("") || `<div class="k">${esc(t("No open cases right now."))}</div>`}</div>
+    ${d.phone ? `<div class="dh-actions"><a class="btn call" href="${tel(d.phone)}">${icon("phone")} ${esc(t("Call"))}</a></div>` : ""}`;
+}
+
+let districtScene = null;   // the 3D district (district3d.js), disposed when the page changes
+
+async function renderDistrictHome(params) {
+  const v = await api("/api/district");
+  const D = v.district;
+  screen = { view: "map" };
+
+  const farms = v.farmers;
+  farms.forEach(f => {
+    f._open = f.cases.filter(c => c.open);
+    f._worst = worstOf(f._open);
+    f._waiting = f._open.some(c => !c.vet_hospital_id);
+    const herd = Object.entries(herdTotals(f.animals)).sort((a, b) => b[1] - a[1]);
+    f._emoji = emojiOf(f._worst?.species || herd[0]?.[0] || "other");
+  });
+  farms.sort((a, b) => (URG_RANK[b._worst?.urgency] || 0) - (URG_RANK[a._worst?.urgency] || 0) || b._waiting - a._waiting || a.name.localeCompare(b.name));
+  const open = farms.flatMap(f => f._open);
+  const animals = farms.reduce((n, f) => n + f.animals.reduce((m, a) => m + (a.count || 1), 0), 0);
+  const herd = herdTotals(farms.flatMap(f => f.animals));
+  const n = u => open.filter(c => c.urgency === u).length;
+  const waiting = open.filter(c => !c.vet_hospital_id).length;
+  const FILTERS = [["all", t("All farms")], ["open", t("Open cases")], ["red", t("Emergency")], ["waiting", t("Waiting for a doctor")]];
+  let filter = "all";
+  const keep = f => filter === "all" || (filter === "open" ? f._open.length : filter === "red" ? f._worst?.urgency === "red" : f._waiting);
+
+  shell({ ...districtNav(params.get("focus") === "alerts" ? "outbreaks" : "home", v.alerts.length), pageClass: "dh",
+    main: `
+      <div class="page-title"><div><h1>${esc(t("{name} district", { name: D.name }))}</h1>
+        <div class="sub">${esc(D.state)} · ${esc(t("Every farm, its animals, open cases, the doctors on their way and the outbreak zones."))}</div></div></div>
+      <div class="dh-stats">
+        <div class="stat"><span>${esc(t("Farmers"))}</span><b>${farms.length}</b><span>${esc(t("who shared a location"))}</span></div>
+        <div class="stat"><span>${esc(t("Animals"))}</span><b>${animals}</b><span class="dh-herd">${Object.entries(herd).map(([sp, c]) => `${emojiOf(sp)} ${c}`).join(" ") || "—"}</span></div>
+        <div class="stat ${n("red") ? "hot" : ""}"><span>${esc(t("Open cases"))}</span><b>${open.length}</b><span><span class="dot red"></span> ${n("red")} · <span class="dot yellow"></span> ${n("yellow")} · <span class="dot green"></span> ${n("green")}</span></div>
+        <div class="stat ${waiting ? "hot" : ""}"><span>${esc(t("Waiting for a doctor"))}</span><b>${waiting}</b><span>${esc(t("open cases with no doctor"))}</span></div>
+        <div class="stat"><span>${esc(t("Doctors"))}</span><b>${v.doctors.length}</b><span>${esc(t("serving this district"))}</span></div>
+        <div class="stat ${v.alerts.length ? "hot" : ""}"><span>${esc(t("Outbreak zones"))}</span><b>${v.alerts.length}</b><span>${esc(t("10 km around 3+ cases"))}</span></div>
+      </div>
+      <div class="dh-body">
+        <div class="dh-mapcard">
+          <div id="d3" class="d3" role="application" aria-label="${esc(t("3D view of {name} district", { name: D.name }))}"><div class="d3-loading">${esc(t("Building the district…"))}</div></div>
+          <div class="dh-tools">
+            <button type="button" class="btn dh-fit">${icon("map")} ${esc(t("Whole district"))}</button>
+            ${v.alerts.map(a => `<button type="button" class="btn dh-zone" data-alert="${a.id}">⚠ ${esc(disease(a.disease))}</button>`).join("")}
+          </div>
+          <div class="d3-help">${esc(t("Drag to turn · scroll to zoom · right-drag to move · click a farm"))}</div>
+          <div class="dh-legend">
+            <span><span class="dh-key u-red"></span>${esc(t("Emergency"))}</span><span><span class="dh-key u-yellow"></span>${esc(t("Vet within 24 h"))}</span>
+            <span><span class="dh-key u-green"></span>${esc(t("Home care"))}</span><span><span class="dh-key u-none"></span>${esc(t("No open case"))}</span>
+            <span>🩺 ${esc(t("Vet clinic"))}</span><span><i class="dh-route"></i>${esc(t("Doctor looking after a farm"))}</span>
+            <span><span class="ring"></span>${esc(t("Outbreak zone (10 km)"))}</span>
+          </div>
+        </div>
+        <aside class="dh-side" id="dh-side" aria-live="polite"></aside>
+      </div>` });
+  bindCommands();
+
+  const side = $("#dh-side"), box = $("#d3");
+  const drawList = () => {
+    const shown = farms.filter(keep);
+    side.innerHTML = `
+      <div class="chips dh-filters">${FILTERS.map(([k, label]) => `<button type="button" class="chip" data-filter="${k}" aria-pressed="${filter === k}">${esc(label)}</button>`).join("")}</div>
+      <h3>${esc(t("Farms"))} <span>${shown.length}</span></h3>
+      <div class="dh-list">${shown.map(f => `<button type="button" class="dh-li" data-farm="${f.id}">
+        <span class="dh-farm sm u-${f._worst?.urgency || "none"}">${f._emoji}</span>
+        <span class="grow"><b>${esc(f.name)}</b><span class="k">${esc(f.village || "")} · ${herdLine(f.animals)}</span>
+          ${f._worst ? `<span class="k2">${esc(conditionOf(f._worst))} · ${f._waiting ? `<span class="v3d-warn">${esc(t("No doctor yet"))}</span>` : esc(f._worst.doctor_name || "")}</span>` : ""}</span></button>`).join("")
+        || `<div class="k dh-none">${esc(t("No farm matches."))}</div>`}</div>
+      ${v.doctors.length ? `<h3>${esc(t("Doctors"))} <span>${v.doctors.length}</span></h3>
+      <div class="dh-list">${v.doctors.map(d => `<button type="button" class="dh-li" data-doc="${d.id}"><span class="dh-farm sm doc">🩺</span>
+        <span class="grow"><b>${esc(d.doctor_name || d.name)}</b><span class="k">${esc(hospLabel(d))}</span>
+        <span class="k2">${esc(t("attending {n}", { n: d.farmer_ids.length }))}</span></span></button>`).join("")}</div>` : ""}`;
+  };
+  const showFarm = id => {
+    const f = farms.find(x => x.id === id);
+    if (!f) return;
+    side.innerHTML = `<div class="dh-card">${districtFarmCard(f, v.doctors)}</div>`;
+    districtScene?.select(id);
+    districtScene?.focusFarm(id);
+  };
+  const showDoctor = id => {
+    const d = v.doctors.find(x => x.id === id);
+    if (!d) return;
+    side.innerHTML = `<div class="dh-card">${districtDoctorCard(d, farms)}</div>`;
+    districtScene?.select(null);
+    districtScene?.focusDoctor(id);
+  };
+  const back = () => { districtScene?.select(null); drawList(); districtScene?.overview(); };
+  side.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.filter) { filter = b.dataset.filter; districtScene?.setFilter(keep); drawList(); }
+    else if (b.dataset.farm) showFarm(Number(b.dataset.farm));
+    else if (b.dataset.doc) showDoctor(Number(b.dataset.doc));
+    else if (b.hasAttribute("data-dh-back")) back();
+  });
+  app.querySelector(".dh-tools").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b || !districtScene) return;
+    if (b.classList.contains("dh-fit")) back();
+    else if (b.dataset.alert) districtScene.focusAlert(Number(b.dataset.alert));
+  });
+  drawList();
+
+  try {
+    const { mountDistrict } = await import("/static/district3d.js?v=78");
+    if (!document.body.contains(box)) return;          // the user moved on while it loaded
+    box.innerHTML = "";
+    districtScene = await mountDistrict(box, v, {
+      esc,
+      labels: { condition: c => conditionOf(c), noCase: t("No open case"), zone: n => t("{n} cases · 10 km zone", { n }) },
+      onSelect: s => (s.kind === "farmer" ? showFarm(s.id) : showDoctor(s.id)),
+    });
+    if (!document.body.contains(box)) { districtScene.dispose(); districtScene = null; return; }
+    if (params.get("focus") === "alerts" && v.alerts.length) districtScene.focusAlert(v.alerts[0].id);
+    else districtScene.overview();
+  } catch (e) {
+    console.error(e);
+    box.innerHTML = `<div class="d3-loading">${esc(t("The 3D view could not open on this device."))}</div>`;
+  }
+}
+
+function districtNav(active, alerts) {
   return {
-    who: { name: t("District official"), role: t("Animal husbandry dept.") },
+    who: { name: t("District official"), role: "Kanchipuram, Tamil Nadu" },
     active,
     nav: [
-      { key: "map", href: "#/district", icon: "map", label: t("District map") },
-      { key: "cases", href: "#/district/cases", icon: "clipboard", label: t("All cases") },
-      { key: "outbreaks", href: "#/district?focus=alerts", icon: "alert", label: t("Outbreaks"), count: alertCount },
+      { key: "home", href: "#/district", icon: "village", label: t("My district") },
+      { key: "cases", href: "#/district/cases", icon: "clipboard", label: t("Cases") },
+      { key: "outbreaks", href: "#/district?focus=alerts", icon: "alert", label: t("Outbreaks"),
+        count: Array.isArray(alerts) ? alerts.length : alerts },
     ],
   };
 }
 
 async function renderDistrictCases(params) {
-  const [{ q, cases }, alerts] = await Promise.all([casesFor(params), api("/api/alerts")]);
+  const [{ q, cases }, alerts] = await Promise.all([casesFor(params, { mine: "true" }), api("/api/alerts")]);
   screen = { view: "cases" };
-  shell({ ...districtNav("cases", alerts.length),
-    main: `<div class="page-title"><div><h1>${esc(t("All cases"))}</h1><div class="sub">${esc(t("{n} cases across every district, most urgent first.", { n: cases.length }))}</div></div></div>
+  shell({ ...districtNav("cases", alerts),
+    main: `<div class="page-title"><div><h1>${esc(t("Cases in {name}", { name: "Kanchipuram" }))}</h1><div class="sub">${esc(t("{n} cases in your district, most urgent first.", { n: cases.length }))}</div></div></div>
       ${filterChips("#/district/cases", q)}
       <div class="list">${cases.map(c => caseCard(c, `#/district/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No cases match."))}</div>`}</div>`,
     side: busiestAreas(cases) });
@@ -1320,6 +1521,7 @@ async function route() {
   const params = new URLSearchParams(qs || "");
   const p = (path || "/").split("/").filter(Boolean);
   if (mapInstance) { mapInstance.remove(); mapInstance = null; }
+  if (districtScene) { districtScene.dispose(); districtScene = null; }
   if (chatPoll) { clearInterval(chatPoll); chatPoll = null; }
   const role = roleOf(location.hash);
   await useLang(role ? roleLang(role) : "en");
@@ -1331,6 +1533,7 @@ async function route() {
     else if (p[0] === "farmer") {
       const fid = p[1];
       if (p[2] === "log") await renderFarmerLog(fid);
+      else if (p[2] === "telegram") await renderFarmerTelegram(fid);
       else if (p[2] === "animals") await renderFarmerAnimals(fid);
       else if (p[2] === "cases") await renderFarmerCases(fid);
       else if (p[2] === "animal") {
@@ -1361,14 +1564,10 @@ async function route() {
     } else if (p[0] === "district") {
       const alerts = p[1] ? await api("/api/alerts") : null;
       if (p[1] === "cases") await renderDistrictCases(params);
-      else if (p[1] === "case") await renderCase(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts.length), backHref: "javascript:history.back()", backLabel: t("Back") });
-      else if (p[1] === "farmer") await renderStaffFarmer(p[2], "#/district", districtNav("cases", alerts.length), null);
-      else if (p[1] === "animal") await renderAnimal(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts.length) });
-      else {
-        const a = await api("/api/alerts");
-        await renderMapPage({ navData: districtNav(params.get("focus") === "alerts" ? "outbreaks" : "map", a.length), base: "#/district", vetId: null, params,
-          title: N("District dashboard"), sub: N("Every case in the last 30 days. Reportable diseases are tracked for outbreaks.") });
-      }
+      else if (p[1] === "case") await renderCase(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts), backHref: "javascript:history.back()", backLabel: t("Back") });
+      else if (p[1] === "farmer") await renderStaffFarmer(p[2], "#/district", districtNav("cases", alerts), null);
+      else if (p[1] === "animal") await renderAnimal(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts) });
+      else await renderDistrictHome(params);   // also #/district/map from older links
     } else await renderChooser();
   } catch (e) {
     app.className = "frame bare";

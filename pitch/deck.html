@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PashuVaani — Pitch deck</title>
+<style>
+  @page { size: 13.333in 7.5in; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #1d2430; background: #fff; }
+  .slide { width: 13.333in; height: 7.5in; padding: 0.7in 0.85in 0.6in; position: relative; overflow: hidden;
+           page-break-after: always; break-after: page; display: flex; flex-direction: column;
+           background: linear-gradient(135deg, #f6f8fc 0%, #eef2fb 55%, #f3eefb 100%); }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .kicker { font-size: 13pt; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #5b4bc4; margin-bottom: 10px; }
+  h1 { font-size: 34pt; line-height: 1.12; font-weight: 700; letter-spacing: -.01em; margin-bottom: 22px; max-width: 11in; }
+  h2 { font-size: 15pt; font-weight: 700; margin-bottom: 8px; color: #1d2430; }
+  p, li { font-size: 13.5pt; line-height: 1.45; color: #3a4352; }
+  ul { list-style: none; }
+  li { position: relative; padding-left: 20px; margin-bottom: 7px; }
+  li::before { content: ""; position: absolute; left: 0; top: .62em; width: 8px; height: 8px; border-radius: 50%; background: #5b4bc4; }
+  b { color: #1d2430; }
+  .grid { display: grid; gap: 22px; flex: 1; align-content: start; }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  .g3 { grid-template-columns: 1fr 1fr 1fr; }
+  .card { background: rgba(255,255,255,.85); border: 1px solid #e1e6f0; border-radius: 16px; padding: 20px 22px; }
+  .card p + p { margin-top: 8px; }
+  .num { font-size: 30pt; font-weight: 700; color: #5b4bc4; line-height: 1.05; }
+  .num-l { font-size: 12.5pt; color: #3a4352; margin-top: 4px; }
+  .foot { position: absolute; left: .85in; right: .85in; bottom: .32in; display: flex; justify-content: space-between;
+          font-size: 10pt; color: #8a93a3; }
+  .src { font-size: 10pt; color: #6b7484; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; background: rgba(255,255,255,.85); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: left; padding: 7px 12px; font-size: 11pt; line-height: 1.35; border-bottom: 1px solid #e6eaf2; vertical-align: top; color: #3a4352; }
+  th { background: #ece9fb; color: #2b2266; font-weight: 700; font-size: 12pt; }
+  td:first-child { font-weight: 600; color: #1d2430; white-space: nowrap; }
+  .flow { display: flex; gap: 12px; align-items: stretch; margin-bottom: 22px; }
+  .step { flex: 1; background: #fff; border: 1px solid #e1e6f0; border-radius: 14px; padding: 14px 16px; }
+  .step .n { font-size: 11pt; font-weight: 700; color: #5b4bc4; }
+  .step p { font-size: 12.5pt; margin-top: 4px; }
+  .phase { border-top: 4px solid #5b4bc4; }
+  .phase li { font-size: 12.5pt; }
+  .phase.p2 { border-top-color: #8b7be0; } .phase.p3 { border-top-color: #b9aef0; }
+  /* title slide */
+  .title { background: linear-gradient(135deg, #2b2266 0%, #4a3bb0 60%, #6c5ad6 100%); color: #fff; justify-content: center; }
+  .title h1 { color: #fff; font-size: 52pt; margin-bottom: 14px; }
+  .title p { color: #e4e0ff; font-size: 19pt; max-width: 9.5in; }
+  .title .tag { margin-top: 34px; font-size: 13pt; color: #cfc8ff; }
+  .title .foot { color: #b9b0f2; }
+</style>
+</head>
+<body>
+
+<!-- 1 -->
+<section class="slide title">
+  <div class="kicker" style="color:#cfc8ff">Pitch deck</div>
+  <h1>PashuVaani</h1>
+  <p>A voice helpline for small livestock farmers in India. The farmer speaks about a sick animal in their own language, gets safe first-aid advice by voice, and a government vet sees the case right away.</p>
+  <p class="tag">Working prototype · Farmer app (voice, 9 Indian languages) · Doctor dashboard · District outbreak map</p>
+  <div class="foot"><span>PashuVaani</span><span>1</span></div>
+</section>
+
+<!-- 2 Problem -->
+<section class="slide">
+  <div class="kicker">1 · The problem</div>
+  <h1>When an animal falls sick, a small farmer has no quick, trusted person to ask</h1>
+  <div class="grid g2">
+    <div class="card">
+      <h2>Who has the problem</h2>
+      <ul>
+        <li><b>Small and marginal livestock farmers</b> in villages: a few cows, buffaloes, goats or hens are often a family's savings and daily income (milk, eggs).</li>
+        <li><b>Government vets</b>, who are few and far away. They hear about a sick animal late, often by a phone call with no details.</li>
+        <li><b>District animal husbandry officials</b>, who learn about outbreaks such as lumpy skin or foot-and-mouth only after they have spread.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Why it hurts</h2>
+      <ul>
+        <li>Many farmers cannot read or type well, and apps and helplines are mostly in English or Hindi.</li>
+        <li>Advice comes from neighbours or drug shops. Wrong or late treatment means a dead or dry animal: lost income and lost savings.</li>
+        <li>The farmer cannot describe the problem well, so the vet starts from zero when they finally visit.</li>
+        <li>Outbreak signals are scattered across thousands of phone calls nobody writes down.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>2</span></div>
+</section>
+
+<!-- 3 Solution -->
+<section class="slide">
+  <div class="kicker">1 · The solution</div>
+  <h1>Talk, like to a person. PashuVaani listens, asks, advises and passes the case to the vet</h1>
+  <div class="flow">
+    <div class="step"><div class="n">1 · Speak</div><p>The farmer taps one big mic and talks in Tamil, Hindi, Marathi, Bengali and 5 more. A photo can be added.</p></div>
+    <div class="step"><div class="n">2 · Ask</div><p>PashuVaani asks at most two short follow-up questions, then reads the key facts back to confirm.</p></div>
+    <div class="step"><div class="n">3 · Advise</div><p>It speaks back: the likely problem, urgency (green / yellow / red), up to four safe first-aid steps, and "call 1962" in an emergency.</p></div>
+    <div class="step"><div class="n">4 · Hand over</div><p>The case goes to the vet with the farmer's own voice, an English translation and what was already advised.</p></div>
+    <div class="step"><div class="n">5 · Follow up</div><p>Two days later PashuVaani checks in. Suspected reportable diseases go on the district outbreak map.</p></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h2>Farmer</h2><p>Voice-first, in their language. Sees their animals by name, each animal's health history, and every case. The vet's reply is read out to them.</p></div>
+    <div class="card"><h2>Vet</h2><p>All cases, most urgent first, in English even when the farmer speaks Tamil. Replies by voice or text; the farmer hears it in their language.</p></div>
+    <div class="card"><h2>District official</h2><p>A map of cases and automatic outbreak alerts: 3 or more cases of the same disease within 10 km in 7 days.</p></div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>3</span></div>
+</section>
+
+<!-- 4 Users and size -->
+<section class="slide">
+  <div class="kicker">2 · Who it is for</div>
+  <h1>Built for village farmers first, with vets and districts as the people who adopt and pay</h1>
+  <div class="grid g3" style="margin-bottom:22px">
+    <div class="card"><div class="num">~536 million</div><div class="num-l">livestock animals in India (20th Livestock Census, 2019)</div></div>
+    <div class="card"><div class="num">~20 crore</div><div class="num-l">people whose livelihood depends on livestock, most of them small and marginal farmers (Dept. of Animal Husbandry &amp; Dairying)</div></div>
+    <div class="card"><div class="num">9 languages</div><div class="num-l">already in the app: Tamil, Hindi, Bhojpuri, Marathi, Kannada, Telugu, Bengali, Odia and English</div></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h2>Users: farmers</h2><p>Small dairy, goat and poultry keepers in villages, many with low literacy and a basic smartphone. Women do much of the daily animal care and benefit from a voice-only tool.</p></div>
+    <div class="card"><h2>Users: vets</h2><p>Government veterinary hospitals and dispensaries, the 1962 mobile veterinary units, and dairy cooperative vets who cover many villages each.</p></div>
+    <div class="card"><h2>Buyers</h2><p>State animal husbandry departments and district offices (outbreak watch, vet workload), and milk cooperatives and dairies (healthier herds, steadier milk).</p></div>
+  </div>
+  <p class="src">Figures are rounded national totals from public government sources; our first target is two districts in Tamil Nadu.</p>
+  <div class="foot"><span>PashuVaani</span><span>4</span></div>
+</section>
+
+<!-- 5 Dependencies -->
+<section class="slide">
+  <div class="kicker">3 · What it depends on</div>
+  <h1 style="font-size:28pt">Every outside service has a backup, so no single one can stop the helpline</h1>
+  <table>
+    <tr><th style="width:16%">Job</th><th style="width:26%">What we use now</th><th style="width:29%">If it fails or stops</th><th>If it gets costly</th></tr>
+    <tr><td>Understanding &amp; triage</td><td>Google Gemini Flash-Lite (structured answers), Gemini Flash as fallback model</td><td>Switches to Claude (Anthropic) automatically; if no AI answers, the case goes straight to the vet</td><td>Few calls per case (at most 2 follow-ups); can move to an open model we host ourselves</td></tr>
+    <tr><td>Hearing the voice (speech-to-text)</td><td>Sarvam saaras (Indian languages, language detected automatically)</td><td>Gemini → Bhashini (Govt. of India) → Whisper → the phone browser's own speech recognition</td><td>Bhashini is a government service; Whisper can run on our own server</td></tr>
+    <tr><td>Speaking replies (text-to-speech)</td><td>Sarvam bulbul (natural Indian voices)</td><td>The phone's built-in voice reads the reply</td><td>Same fallback; common phrases can be recorded once and reused</td></tr>
+    <tr><td>Map</td><td>OpenStreetMap tiles</td><td>Case list and alerts still work without the map</td><td>Free, or self-hosted tiles</td></tr>
+    <tr><td>Hosting &amp; data</td><td>One Docker container, SQLite database</td><td>Runs on any server or a state data centre</td><td>Low cost; no vendor lock-in</td></tr>
+  </table>
+  <p class="src">Safety does not depend on the AI: every answer is checked (no medicine names or doses, no false certainty) and fixed safety lines such as "call 1962" are always added. The farmer's recording is always saved for the vet.</p>
+  <div class="foot"><span>PashuVaani</span><span>5</span></div>
+</section>
+
+<!-- 6 Launch plan -->
+<section class="slide">
+  <div class="kicker">4 · Launch plan</div>
+  <h1>Start with one vet and the villages around them, then grow district by district</h1>
+  <div class="grid g3">
+    <div class="card phase">
+      <h2>Phase 1 · Pilot (first 3 months)</h2>
+      <ul>
+        <li>Two districts in Tamil Nadu (Kanchipuram, Thanjavur), one government vet hospital.</li>
+        <li>Reach farmers where they already gather: milk collection centres, the vet dispensary, women's self-help groups, Krishi Vigyan Kendras.</li>
+        <li>A poster with a QR code; nothing to install, it opens in the phone browser.</li>
+        <li>Goal: 200–500 farmers, measure answer time, vet visits saved, animals recovered.</li>
+      </ul>
+    </div>
+    <div class="card phase p2">
+      <h2>Phase 2 · District rollout</h2>
+      <ul>
+        <li>Partner with the district animal husbandry office and a milk cooperative; their vets and field staff onboard farmers.</li>
+        <li>Link urgent cases to the 1962 mobile veterinary units.</li>
+        <li>Give district officials the outbreak map as the reason to adopt.</li>
+        <li>Farmers bring farmers: each case ends with a spoken tip to share PashuVaani.</li>
+      </ul>
+    </div>
+    <div class="card phase p3">
+      <h2>Phase 3 · New states</h2>
+      <ul>
+        <li>The 9 languages are already built, so the next states are Maharashtra, Karnataka, Andhra Pradesh, Telangana, West Bengal, Odisha and Hindi-speaking states.</li>
+        <li>Sell to state departments and dairies as a service, free for farmers.</li>
+        <li>Add WhatsApp and phone-call access for farmers without data.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>6</span></div>
+</section>
+
+<!-- 7 Where we are -->
+<section class="slide">
+  <div class="kicker">Where we are</div>
+  <h1>A working prototype, ready for a pilot</h1>
+  <div class="grid g2">
+    <div class="card">
+      <h2>Built and working today</h2>
+      <ul>
+        <li>Farmer app: voice chat in 9 languages, photos, herd tracking by animal name, each animal's health history, open and closed cases.</li>
+        <li>Vet dashboard: cases by urgency, voice notes with English translation, voice or text replies with sent and seen receipts.</li>
+        <li>District dashboard: case map and automatic outbreak alerts.</li>
+        <li>2-day check-ins, safety checks on every answer, runs with one command (Docker).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>What we need next</h2>
+      <ul>
+        <li>A pilot partner: one district animal husbandry office or milk cooperative in Tamil Nadu.</li>
+        <li>Review of the advice rules by practising vets.</li>
+        <li>Credits for speech and AI services during the pilot.</li>
+        <li>Data privacy setup for farmers' voices before real use (paid API tiers, consent in the farmer's language).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>7</span></div>
+</section>
+
+</body>
+</html>

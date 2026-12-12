@@ -14,7 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import agent, config, db, gemini, geo, languages, safety, speech
+from . import agent, config, db, gemini, geo, languages, redflags, safety, speech
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ async def say(ch: Channel, farmer: dict[str, Any], lang: str, spoken: str, text:
 # ---------------------------------------------------------------- state helpers
 
 PHOTO_ONLY = "[The farmer sent a new photo without speaking.]"
+PHOTO_ASKED = "(PashuVaani asked for a photo before the read-back; if the farmer has none, read the facts back now.)"
 
 
 def allowed_actions(conv: dict[str, Any], has_problem: bool = True) -> list[str]:
@@ -322,7 +323,18 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
 
     # ---- act
     if turn is None or turn.action == "escalate_to_human":
-        await _escalate(ch, farmer, conv, lang, turn)
+        await _escalate(ch, farmer, conv, lang, turn, heard=new_text)
+        return turn
+
+    photo_asked = any(PHOTO_ASKED in h.get("text", "") for h in conv["history"])
+    if (config.ASK_FOR_PHOTO and turn.action == "confirm_facts" and not conv["photo_paths"] and not photo_asked
+            and turn.urgency != "red" and not redflags.red_flags(new_text)):
+        # Before reading the facts back, ask once for a photo: it helps the AI and the doctor. The farmer may
+        # send one or say they cannot; the next turn then reads the facts back. Emergencies are not delayed.
+        ask = languages.phrase("ask_photo", lang)
+        conv["history"].append({"role": "pashuvaani", "text": f"{ask}  {PHOTO_ASKED}"})
+        db.save_conversation(conv)
+        await say(ch, farmer, lang, ask, case_id=case_id)
         return turn
 
     if turn.action == "just_reply":
@@ -426,25 +438,40 @@ def _record_facts(case_id: int, farmer: dict[str, Any], turn: agent.TriageTurn) 
 
 
 async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], lang: str,
-                    turn: agent.TriageTurn | None) -> None:
-    """Unsure after two read-backs, a safety failure, or an agent error: yellow + human handoff."""
+                    turn: agent.TriageTurn | None, heard: str = "") -> None:
+    """Unsure after two read-backs, a safety failure, or an agent error: yellow + human handoff.
+    Without an AI answer, the farmer's own words are still checked for emergency signs (app/redflags.py):
+    those cases become red and the farmer is told to call 1962 now."""
     case_id = conv["case_id"]
     case = db.get_case(case_id) or {}
     urgency = turn.urgency if turn and URGENCY_RANK.get(turn.urgency, 0) >= URGENCY_RANK["yellow"] else "yellow"
+    disease = turn.reportable_disease if turn and turn.reportable_disease != "none" else None
+    flags: list[str] = []
+    if turn is None:   # no AI answer: fall back to the word lists
+        said = " ".join([*(h.get("text", "") for h in conv.get("history", []) if h.get("role") == "farmer"), heard])
+        flags = redflags.red_flags(said)
+        disease = disease or (None if redflags.reportable(said) == "none" else redflags.reportable(said))
+        if flags:
+            urgency = "red"
+            log.warning("AI unavailable; emergency signs found without it for case %s: %s", case_id, flags)
     if URGENCY_RANK.get(case.get("urgency") or "none", 0) > URGENCY_RANK[urgency]:
         urgency = case["urgency"]
     spoken = languages.phrase("human_handoff", lang)
+    if disease:
+        spoken += " " + languages.phrase("isolate", lang)
     vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
     if vet and vet.get("phone"):
         spoken += " " + languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"])
+    if flags:
+        spoken += " " + languages.phrase("call_1962", lang)
+    extra = {"symptoms_en": flags} if flags and not case.get("symptoms_en") else {}
     db.update_case(case_id, status="escalated", urgency=urgency, needs_human=1, nearest_vet=vet,
                    vet_hospital_id=vet["id"] if vet else case.get("vet_hospital_id"),
-                   reportable_disease=(turn.reportable_disease if turn and turn.reportable_disease != "none" else None),
-                   followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS)
+                   reportable_disease=disease, followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS, **extra)
     db.clear_conversation(conv["channel_id"])
     text = f"{languages.URGENCY_EMOJI[urgency]} {languages.urgency_label(urgency, lang)}\n{spoken}"
     await say(ch, farmer, lang, spoken, text, case_id=case_id)
-    if turn and turn.reportable_disease != "none":
+    if disease:
         geo.check_outbreak(case_id)
 
 

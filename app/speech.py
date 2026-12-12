@@ -64,14 +64,37 @@ async def _split(wav: Path, seconds: int) -> list[Path]:
     return sorted(wav.parent.glob(wav.stem + ".part*.wav"))
 
 
+_sarvam_good = 0
+
+
+async def sarvam_post(client: httpx.AsyncClient, url: str, **kwargs) -> httpx.Response:
+    """POST to Sarvam with the first key that works: 401/402/403/429 (refused, credits used up, limit)
+    move on to the backup keys (SARVAM_API_KEY_2, _3)."""
+    global _sarvam_good
+    keys = config.sarvam_keys()
+    files = kwargs.pop("files", None)
+    r = None
+    for i in range(len(keys)):
+        idx = (_sarvam_good + i) % len(keys)
+        if files:   # a file is read once per request: rewind it for the next key
+            for v in files.values():
+                v[1].seek(0)
+        r = await client.post(url, headers={"api-subscription-key": keys[idx]}, files=files, **kwargs)
+        if r.status_code not in (401, 402, 403, 429) or i == len(keys) - 1:
+            if r.status_code < 400:
+                _sarvam_good = idx
+            return r
+        log.warning("Sarvam key %d of %d answered %s; trying the next key", idx + 1, len(keys), r.status_code)
+    return r  # type: ignore[return-value]
+
+
 async def _sarvam_stt(wav: Path, duration: float, client: httpx.AsyncClient) -> Transcription:
     parts = [wav] if duration <= SARVAM_MAX_SECONDS else await _split(wav, SARVAM_MAX_SECONDS - 2)
     texts, langs, probs = [], [], []
     for p in parts:
         with p.open("rb") as fh:
-            r = await client.post(
-                f"{SARVAM_BASE}/speech-to-text",
-                headers={"api-subscription-key": config.SARVAM_API_KEY},
+            r = await sarvam_post(
+                client, f"{SARVAM_BASE}/speech-to-text",
                 data={"model": config.SARVAM_STT_MODEL, "language_code": "unknown", "mode": "transcribe"},
                 files={"file": (p.name, fh, "audio/wav")},
                 timeout=60,
@@ -202,13 +225,11 @@ async def synthesize(text: str, lang: str) -> Path | None:
                 body = {"text": chunk, "language_code": languages.tts_code(lang),
                         "speaker": config.SARVAM_TTS_SPEAKER, "model": config.SARVAM_TTS_MODEL,
                         "pace": 0.95, "speech_sample_rate": 22050}
-                r = await client.post(f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60,
-                                      headers={"api-subscription-key": config.SARVAM_API_KEY})
+                r = await sarvam_post(client, f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60)
                 if r.status_code in (400, 422) and "target_language_code" in r.text:
                     # older API versions name the field target_language_code
                     body["target_language_code"] = body.pop("language_code")
-                    r = await client.post(f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60,
-                                          headers={"api-subscription-key": config.SARVAM_API_KEY})
+                    r = await sarvam_post(client, f"{SARVAM_BASE}/text-to-speech", json=body, timeout=60)
                 if r.status_code == 402:
                     log.error("Sarvam credits are used up; replies fall back to the browser voice")
                 if r.status_code >= 400:

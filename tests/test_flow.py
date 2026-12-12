@@ -13,6 +13,7 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "media")  # never write into the real app's media
     monkeypatch.setattr(config, "SARVAM_API_KEY", "")  # no TTS in tests -> text only
     monkeypatch.setattr(config, "GEMINI_API_KEY", "")  # never call real AI services from tests
+    monkeypatch.setattr(config, "ASK_FOR_PHOTO", False)  # tested on its own in test_chat_apps.py
     seed.seed()
     yield
 
@@ -608,3 +609,39 @@ def test_doctor_voice_reply_uses_the_checked_text_and_shows_seen(monkeypatch):
     assert client.get(f"/api/cases/{case_id}/state").json()["messages"] == [[m["id"], None]]
     webapi.api_farmer_notifications_seen(naveen["id"], case_id)
     assert client.get(f"/api/cases/{case_id}/state").json()["messages"][0][1] is not None   # seen
+
+
+def test_district_view_shows_only_its_own_farms_herds_cases_and_doctors():
+    sanjeevi = db.one("SELECT * FROM vet_hospitals WHERE doctor_name='Dr. Sanjeevi'")
+    db.execute("UPDATE vet_hospitals SET lat=12.838, lon=79.709, district='Kanchipuram' WHERE id=?", (sanjeevi["id"],))
+    naveen = db.one("SELECT * FROM farmers WHERE name='Naveen'")
+    db.execute("UPDATE farmers SET lat=12.834, lon=79.703, village='Kanchipuram', district='Kanchipuram' WHERE id=?", (naveen["id"],))
+    naveen = db.one("SELECT * FROM farmers WHERE id=?", (naveen["id"],))
+    db.upsert_animal(naveen["id"], "goat", count=4)
+    seen = db.create_case(naveen, sanjeevi["id"])
+    db.update_case(seen, status="advised", urgency="red", condition_en="Bloat")
+    waiting = db.execute("INSERT INTO farmers(channel_id, name, village, district, lat, lon, created_at)"
+                         " VALUES('app:anbu', 'Anbu', 'Uthiramerur', 'Kanchipuram', 12.615, 79.76, 0)")
+    db.create_case(db.one("SELECT * FROM farmers WHERE id=?", (waiting,)))
+    db.execute("UPDATE cases SET status='advised', urgency='yellow', vet_hospital_id=NULL WHERE farmer_id=?", (waiting,))
+
+    db.execute("INSERT INTO farmers(channel_id, name, village, district, lat, lon, created_at)"
+               " VALUES('app:madurai', 'Murugan', 'Melur', 'Madurai', 10.03, 78.34, 0)")   # another district
+
+    v = run(webapi.api_district())
+    assert v["district"]["name"] == "Kanchipuram"
+    farms = {f["name"]: f for f in v["farmers"]}
+    assert set(farms) == {"Naveen", "Anbu"}            # only this district's farmers who shared a location
+    assert [(a["species"], a["count"]) for a in farms["Naveen"]["animals"]] == [("goat", 4)]
+    assert farms["Naveen"]["cases"][0]["urgency"] == "red" and farms["Naveen"]["cases"][0]["open"]
+    assert farms["Naveen"]["doctor_km"][sanjeevi["id"]] < 2
+    assert farms["Anbu"]["cases"][0]["vet_hospital_id"] is None          # waiting for a doctor
+    (doc,) = v["doctors"]
+    assert doc["farmer_ids"] == [naveen["id"]]
+    assert {c["district"] for c in run(webapi.api_cases(mine=True))} == {"Kanchipuram"}
+
+
+def test_demo_doctors_never_get_real_cases():
+    db.execute("INSERT INTO vet_hospitals(name, doctor_name, lat, lon, demo) VALUES('Demo clinic', 'Dr. Demo', 12.83, 79.70, 1)")
+    assert geo.doctor_for(12.83, 79.70)["doctor_name"] == "Dr. Sanjeevi"
+    assert [d["doctor_name"] for d in webapi.api_doctors()] == ["Dr. Sanjeevi"]

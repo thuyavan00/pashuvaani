@@ -87,9 +87,12 @@ async def fill_animal_names() -> None:
 
 @router.get("/cases")
 async def api_cases(urgency: str | None = None, days: int = 0, district: str | None = None,
-              open_only: bool = False, farmer_id: int | None = None, vet_id: int | None = None):
+              open_only: bool = False, farmer_id: int | None = None, vet_id: int | None = None,
+              mine: bool = False):
+    """mine: only the cases in the district official's district."""
     await fill_animal_names()
-    return list_cases(urgency, days, district, open_only, farmer_id, vet_id)
+    rows = list_cases(urgency, days, district, open_only, farmer_id, vet_id)
+    return [c for c in rows if in_district(c.get("district"))] if mine else rows
 
 
 @router.get("/doctors")
@@ -99,7 +102,7 @@ def api_doctors():
         "SELECT h.*, COUNT(c.id) AS case_count,"
         f" SUM(CASE WHEN c.status IN ({','.join('?' * len(OPEN_STATUSES))}) THEN 1 ELSE 0 END) AS open_count,"
         " SUM(CASE WHEN c.urgency='red' AND c.status!='closed' AND c.status!='resolved' THEN 1 ELSE 0 END) AS red_count"
-        " FROM vet_hospitals h LEFT JOIN cases c ON c.vet_hospital_id=h.id GROUP BY h.id ORDER BY h.district, h.id",
+        " FROM vet_hospitals h LEFT JOIN cases c ON c.vet_hospital_id=h.id WHERE h.demo=0 GROUP BY h.id ORDER BY h.district, h.id",
         OPEN_STATUSES)
 
 
@@ -338,6 +341,64 @@ async def api_map(days: int = 30):
     await fill_animal_names()
     cases = [c for c in list_cases(days=days) if c.get("lat") is not None]
     return {"cases": cases, "alerts": api_alerts(), "hospitals": db.query("SELECT * FROM vet_hospitals")}
+
+
+async def _farms(days: int = 30):
+    """Every farmer who shared a location, with their animals, their recent or still-open cases and the district
+    their farm is in (worked out from the map), plus every doctor and the farmers they attend."""
+    await fill_animal_names()
+    since = db.now() - days * 86400
+    farmers = db.query("SELECT id, name, village, district, state, language, phone, lat, lon FROM farmers"
+                       " WHERE lat IS NOT NULL AND lon IS NOT NULL ORDER BY id")
+    by_id = {f["id"]: f for f in farmers}
+    for f in farmers:
+        f["animals"] = []
+        f["cases"] = []
+    for a in db.query("SELECT id, farmer_id, species, name, name_en, count FROM animals"
+                      " WHERE count>0 ORDER BY species, name IS NULL, name"):
+        if a["farmer_id"] in by_id:
+            by_id[a["farmer_id"]]["animals"].append(a)
+    for c in _case_rows(["c.status!='info'"], [], limit=5000):
+        if c["farmer_id"] in by_id and (c["status"] in OPEN_STATUSES or c["created_at"] >= since):
+            by_id[c["farmer_id"]]["cases"].append(
+                {k: c.get(k) for k in ("id", "animal_id", "species", "animals_affected", "status", "urgency",
+                                       "condition_en", "condition_local", "reportable_disease", "needs_human",
+                                       "vet_hospital_id", "doctor_name", "animal_name", "animal_name_en",
+                                       "created_at")} | {"open": c["status"] in OPEN_STATUSES})
+    doctors = []
+    for h in db.query("SELECT id, name, doctor_name, phone, district, lat, lon, demo FROM vet_hospitals"):
+        h["farmer_ids"] = sorted({f["id"] for f in farmers for c in f["cases"] if c["open"] and c["vet_hospital_id"] == h["id"]})
+        for fid in h["farmer_ids"]:   # how far the doctor has to go to each farm
+            f = by_id[fid]
+            f.setdefault("doctor_km", {})[h["id"]] = (round(geo.haversine_km(f["lat"], f["lon"], h["lat"], h["lon"]), 1)
+                                                      if h.get("lat") is not None else None)
+        doctors.append(h)
+    return farmers, doctors
+
+
+# The one district the district official looks after (the pilot district). Farms count as in it by the district
+# their farmer gave; both spellings of the name are in use.
+DISTRICT = {"name": "Kanchipuram", "state": "Tamil Nadu", "names": {"kanchipuram", "kancheepuram"}}
+
+
+def in_district(name: str | None) -> bool:
+    return (name or "").strip().lower() in DISTRICT["names"]
+
+
+@router.get("/district")
+async def api_district(days: int = 30):
+    """The district official's district: its farms with their animals and cases, the doctors who serve them, and
+    the outbreak alerts in it."""
+    farmers, doctors = await _farms(days)
+    mine = [f for f in farmers if in_district(f["district"])]
+    ids = {f["id"] for f in mine}
+    serving = [h for h in doctors if set(h["farmer_ids"]) & ids or in_district(h.get("district"))]
+    for h in serving:
+        h["farmer_ids"] = [i for i in h["farmer_ids"] if i in ids]
+    alerts = [a for a in api_alerts() if in_district(a.get("district"))
+              or any(c["id"] in a["case_ids"] for f in mine for c in f["cases"])]
+    return {"district": {"name": DISTRICT["name"], "state": DISTRICT["state"]},
+            "farmers": mine, "doctors": serving, "alerts": alerts}
 
 
 @router.get("/alerts")
