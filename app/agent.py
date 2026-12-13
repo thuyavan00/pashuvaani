@@ -333,9 +333,19 @@ async def run_turn(ctx: dict[str, Any], new_message: str, photos: list[Path],
 
 # ---------------- web app voice commands ----------------
 
+CommandIntent = Literal[
+    # doctor + district
+    "show_farmer", "list_cases", "play_last_voice_note", "open_case", "call_farmer", "show_map", "show_alerts",
+    # every page: press something on screen, move around, read aloud
+    "press", "go_back", "go_home", "choose_role", "read_page", "read_last_reply", "scroll", "change_language",
+    "call_1962", "stop_listening", "yes", "no",
+    # farmer
+    "new_problem", "describe_problem",
+    "help", "unknown"]
+
+
 class WebCommand(BaseModel):
-    intent: Literal["show_farmer", "list_cases", "play_last_voice_note", "open_case", "call_farmer",
-                    "show_map", "show_alerts", "help", "unknown"]
+    intent: CommandIntent
     farmer_name: str
     urgency: Literal["green", "yellow", "red", "any"]
     period_days: int = Field(ge=0)
@@ -344,6 +354,10 @@ class WebCommand(BaseModel):
     only_open: bool
     language: LangKey
     spoken_ack: str
+    action_id: str = ""                                   # press: the id of a visible button or link
+    role: str = ""                                        # choose_role: farmer, doctor, district or ""
+    ui_language: str = ""                                 # change_language: a language code, or ""
+    direction: str = ""                                   # scroll: "up", "down" or ""
 
 
 def _cmd_schema() -> dict[str, Any]:
@@ -352,16 +366,35 @@ def _cmd_schema() -> dict[str, Any]:
     for p in props.values():
         p.pop("title", None)
         p.pop("minimum", None)
+        p.pop("default", None)
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
 CMD_SCHEMA = _cmd_schema()
 
 CMD_SYSTEM = """\
-You turn spoken commands from the PashuVaani web app into a structured intent. Users are vets (doctors)
-and district officials. They may speak any Indian language
-or mix languages.
-Intents:
+You turn spoken commands from the PashuVaani web app into a structured intent. The whole app can be used by
+voice. Users are farmers, vets (doctors) and district officials. They may speak any Indian language
+or mix languages. <screen> says who is speaking (role), which page is open, and "actions": the buttons and links
+visible right now, as {id, label}, labels in the user's language.
+Intents for every page:
+- press: the user names something on screen ("open my animals", "என் மாடுகள்", "Lakshmi", "case details",
+  "close the case"). Put the id of the best matching action in action_id. Prefer press when a visible label
+  fits what they asked.
+- go_back ("back", "पीछे", "பின்னால்"), go_home (the role's main page).
+- choose_role: "I am a farmer / doctor / district official", or switch role; set role. If they also say their
+  name ("I am farmer Naveen"), put it in farmer_name.
+- read_page: read what is on screen aloud. read_last_reply: play PashuVaani's or the doctor's last answer again.
+- scroll: direction "up" or "down". change_language: set ui_language to a code: hi, bho, mr, kn, ta, te, bn,
+  or, en ("speak Tamil" -> ta, "हिंदी में" -> hi). Use "" for fields that do not apply.
+- call_1962: the animal ambulance / emergency number. stop_listening: "stop", "bas", "போதும்".
+- yes / no: answers to "are you sure?" questions.
+Farmer only:
+- new_problem: start a new conversation about another animal or problem.
+- describe_problem: the farmer is describing a sick animal or answering PashuVaani's health question
+  ("my cow is not eating", "yes she has fever since two days"). When the page is the farmer's chat, anything
+  that is not clearly a command is describe_problem.
+Doctor and district only:
 - show_farmer: open a farmer's profile ("show Naveen's cases", "Naveen ka record dikhao").
 - list_cases: list cases with filters ("show red cases this week", "open yellow cases in Nashik").
 - play_last_voice_note: play the latest voice note of the farmer or case on screen, or of the named farmer.

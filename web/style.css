@@ -515,6 +515,29 @@ a.li:hover .v { text-decoration: underline; text-underline-offset: 3px; }
 .voice-feedback .heard { font-weight: 600; }
 .voice-feedback .said { color: var(--ink-2); font-size: 14px; margin-top: 2px; }
 
+/* voice control on every page: one tap, then talk */
+.vc {
+  position: fixed; z-index: 1001; top: 14px; right: 14px; display: flex; align-items: center; gap: 6px;
+  padding: 5px; border-radius: 999px;
+}
+.vc-mic {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 12px; border: 0;
+  border-radius: 999px; background: var(--ink); color: #fff; font: 600 14px/1 Inter, system-ui, sans-serif; cursor: pointer;
+}
+.vc-mic .icon { width: 18px; height: 18px; }
+.vc-form input {
+  width: 190px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .6); font: 14px Inter, system-ui, sans-serif; color: var(--ink);
+}
+.vc[data-state="listening"] .vc-mic { background: var(--red); animation: vc-pulse 1.2s ease-in-out infinite; }
+.vc[data-state="thinking"] .vc-mic, .vc[data-state="speaking"] .vc-mic { background: var(--accent); }
+@keyframes vc-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(210, 72, 72, .45); } 50% { box-shadow: 0 0 0 8px rgba(210, 72, 72, 0); } }
+@media (prefers-reduced-motion: reduce) { .vc[data-state="listening"] .vc-mic { animation: none; } }
+@media (max-width: 900px) {
+  .vc { top: auto; bottom: 96px; right: 10px; }
+  .vc-form { display: none; }
+}
+
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ------------------------------------------------ responsive */

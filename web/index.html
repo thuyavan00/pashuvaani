@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/style.css?v=78">
+<link rel="stylesheet" href="/static/style.css?v=79">
 </head>
 <body>
 <div class="bg" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
@@ -21,12 +21,20 @@
   <div class="said"></div>
 </div>
 
+<div id="vc" class="vc glass" data-state="off">
+  <button id="vc-mic" class="vc-mic" type="button" aria-pressed="false" aria-label="Voice control">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></svg>
+    <span id="vc-status">Voice control</span>
+  </button>
+  <form id="vc-form" class="vc-form" autocomplete="off"><input name="q" placeholder="Or type a command…" aria-label="Type a command"></form>
+</div>
+
 <audio id="player" hidden></audio>
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
                "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/" } }
 </script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/app.js?v=78"></script>
+<script src="/static/app.js?v=79"></script>
 </body>
 </html>

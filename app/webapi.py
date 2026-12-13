@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import unicodedata
 import json
 import logging
 import time
@@ -446,6 +447,121 @@ def find_farmer(name: str) -> dict[str, Any] | None:
     return None
 
 
+# ---- voice control for every page: match short commands and visible labels here, before asking the AI.
+# Faster than a Gemini round trip, and it keeps working when Gemini is busy.
+
+# Words that only say "do it" ("open", "show me", "my"), dropped before matching a label.
+_FILLER = {
+    "open", "show", "go", "to", "the", "my", "me", "please", "take", "tap", "click", "press", "on", "page", "a",
+    "khol", "kholo", "kholiye", "dikhao", "dikhaiye", "mera", "meri", "mere", "pe", "par", "jao", "chalo",
+    "खोलो", "खोलिए", "दिखाओ", "दिखाइए", "मेरा", "मेरी", "मेरे", "पर", "जाओ", "चलो", "कृपया",
+    "திற", "திறங்க", "திறக்கவும்", "காட்டு", "காட்டுங்க", "காட்டவும்", "என்", "என்னுடைய", "போ", "போங்க", "தயவுசெய்து",
+}
+
+QUICK: dict[str, list[str]] = {
+    "go_back": ["back", "go back", "previous", "पीछे", "वापस", "पीछे जाओ", "peeche", "wapas", "பின்னால்", "பின்னால் போ",
+                "திரும்பு", "முந்தைய", "பின்னோக்கி", "பின்னோக்கி போ"],
+    "go_home": ["home", "main page", "home page", "होम", "मुख्य पेज", "முகப்பு", "முதல் பக்கம்"],
+    "stop_listening": ["stop", "stop listening", "bas", "बस", "रुको", "बंद करो", "போதும்", "நிறுத்து", "நிறுத்துங்க"],
+    "yes": ["yes", "haan", "ha", "han", "हाँ", "हां", "जी हाँ", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "ok", "okay", "confirm"],
+    "no": ["no", "nahi", "nahin", "नहीं", "ना", "இல்லை", "வேண்டாம்", "cancel"],
+    "scroll_down": ["scroll down", "down", "scroll", "नीचे", "नीचे करो", "கீழே", "கீழே போ"],
+    "scroll_up": ["scroll up", "up", "ऊपर", "ऊपर करो", "மேலே", "மேலே போ"],
+    "read_page": ["read", "read this", "read the page", "read it", "पढ़ो", "पढ़कर सुनाओ", "पढ़ के सुनाओ", "படி", "படிங்க",
+                  "படித்து காட்டு", "வாசி"],
+    "read_last_reply": ["play the answer", "repeat", "say again", "play again", "फिर से", "दोबारा", "दोबारा बोलो",
+                        "फिर से सुनाओ", "மீண்டும்", "திரும்ப சொல்", "மறுபடி சொல்"],
+    "call_1962": ["1962", "call 1962", "ambulance", "animal ambulance", "एम्बुलेंस", "ஆம்புலன்ஸ்"],
+    "help": ["help", "what can i say", "मदद", "सहायता", "உதவி"],
+    "new_problem": ["new problem", "new conversation", "another animal", "नई समस्या", "नई बात", "दूसरा जानवर",
+                    "புதிய பிரச்சனை", "புதிய உரையாடல்", "வேறு மாடு"],
+}
+_ROLE_WORDS = {
+    "farmer": ["farmer", "किसान", "kisan", "விவசாயி"],
+    "doctor": ["doctor", "vet", "डॉक्टर", "डाक्टर", "மருத்துவர்", "டாக்டர்"],
+    "district": ["district", "official", "district official", "अधिकारी", "जिला", "அதிகாரி", "மாவட்ட அதிகாரி"],
+}
+_LANG_WORDS = {
+    "ta": ["tamil", "தமிழ்", "तमिल"], "hi": ["hindi", "हिंदी", "हिन्दी", "இந்தி"], "en": ["english", "अंग्रेजी", "ஆங்கிலம்"],
+    "te": ["telugu", "తెలుగు"], "kn": ["kannada", "ಕನ್ನಡ"], "mr": ["marathi", "मराठी"], "bn": ["bengali", "বাংলা"],
+    "or": ["odia", "ଓଡ଼ିଆ"], "bho": ["bhojpuri", "भोजपुरी"],
+}
+
+
+def _norm(s: str) -> str:
+    # keep letters, vowel signs (Tamil ் ா, Hindi ा ी are "marks", not \\w) and digits; everything else is a space
+    s = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in (s or "").lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _words(s: str) -> list[str]:
+    return [w for w in _norm(s).split() if w not in _FILLER]
+
+
+def match_action(text: str, actions: list[dict[str, Any]]) -> str | None:
+    """The id of the visible button or link the words name, or None. "open my animals" -> "My animals"."""
+    said = " ".join(_words(text))
+    if not said:
+        return None
+    best, best_score = None, 0.0
+    for a in actions or []:
+        label = " ".join(_words(str(a.get("label", ""))))
+        if not label:
+            continue
+        score = difflib.SequenceMatcher(None, said, label).ratio()
+        lw, sw = label.split(), said.split()
+        # the whole label said inside a short command: "lakshmi please" / "case details open"
+        if f" {label} " in f" {said} " and len(sw) <= len(lw) + 1:
+            score = max(score, 0.9)
+        if score > best_score:
+            best, best_score = a.get("id"), score
+    return str(best) if best is not None and best_score >= 0.82 else None
+
+
+def quick_intent(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Short, fixed commands in English, Hindi and Tamil ("back", "பின்னால்", "बस")."""
+    n = _norm(text)
+    if not n:
+        return None
+    words = n.split()
+    for intent, phrases in QUICK.items():
+        for p in phrases:
+            pn = _norm(p)
+            if n == pn or (len(words) <= 4 and len(pn.split()) > 1 and f" {pn} " in f" {n} ") or (p == "1962" and "1962" in n):
+                if intent.startswith("scroll_"):
+                    return "scroll", {"direction": intent.split("_")[1]}
+                return intent, {}
+    if len(words) <= 5:
+        for lang, names in _LANG_WORDS.items():
+            if any(_norm(w) in words for w in names) and any(w in n for w in ("language", "भाषा", "மொழி", "speak", "में", "bolo", "பேசு")):
+                return "change_language", {"ui_language": lang}
+        for role, names in _ROLE_WORDS.items():
+            if any(_norm(w) in words for w in names) and (len(words) <= 2 or any(
+                    w in n for w in ("i am", "i m", "मैं", "நான்", "switch", "बदलो", "மாற்று"))):
+                name = ""
+                if role == "farmer":
+                    rest = [w for w in words if w not in {_norm(x) for x in _ROLE_WORDS["farmer"]} | {"i", "am", "m", "मैं", "हूँ", "हूं", "நான்"}]
+                    name = " ".join(rest)
+                return "choose_role", {"role": role, "farmer_name": name}
+    return None
+
+
+# Words that ask the app to do something. Without the AI, a sentence with one of these is never sent to
+# PashuVaani as the farmer's message about the animal: the farmer is told it was not understood instead.
+_COMMAND_WORDS = {"show", "open", "go", "back", "read", "play", "call", "page", "list", "scroll", "menu",
+                  "dikhao", "kholo", "दिखाओ", "खोलो", "पढ़ो", "காட்டு", "காட்டுங்க", "திற", "திறங்க", "படி"}
+
+
+def _sounds_like_command(text: str) -> bool:
+    return bool(set(_norm(text).split()) & {_norm(w) for w in _COMMAND_WORDS})
+
+
+def _cmd(intent: str, **kw: Any) -> agent.WebCommand:
+    base: dict[str, Any] = dict(intent=intent, farmer_name="", urgency="any", period_days=0, district="", case_id=0,
+                                only_open=False, language="en", spoken_ack="")
+    return agent.WebCommand(**(base | kw))
+
+
 def fallback_parse(text: str) -> agent.WebCommand:
     """Keyword parser used when the LLM is unavailable (English/Hindi basics)."""
     t = text.lower()
@@ -481,12 +597,102 @@ def fallback_parse(text: str) -> agent.WebCommand:
 
 
 async def execute_command(text: str, screen: dict[str, Any]) -> dict[str, Any]:
-    try:
-        cmd = await agent.parse_command(text, screen)
-    except Exception as e:  # no API key, network, refusal
-        log.warning("command parse via LLM failed, using keyword parser: %s", e)
-        cmd = fallback_parse(text)
+    role = screen.get("role") or ""
+    view = screen.get("view") or ""
+    in_chat = role == "farmer" and view == "chat"
+    actions = screen.get("actions") or []
 
+    # 1. fixed short commands, 2. a visible button or link by name, 3. the AI, 4. the keyword parser
+    cmd: agent.WebCommand | None = None
+    if q := quick_intent(text):
+        intent, extra = q
+        # On the farmer's chat, "yes" / "no" answer PashuVaani's question, unless the app itself asked.
+        if in_chat and intent in ("yes", "no") and not screen.get("pending_confirm"):
+            intent, extra = "describe_problem", {}
+        cmd = _cmd(intent, **extra)
+    elif aid := match_action(text, actions):
+        cmd = _cmd("press", action_id=aid)
+    else:
+        try:
+            cmd = await agent.parse_command(text, screen)
+        except Exception as e:  # no API key, network, refusal
+            log.warning("command parse via LLM failed, using keyword parser: %s", e)
+            cmd = fallback_parse(text)
+    if cmd.intent == "press" and not any(str(a.get("id")) == cmd.action_id for a in actions):
+        cmd = _cmd("unknown")
+    if in_chat and cmd.intent == "unknown" and not _sounds_like_command(text):
+        cmd = _cmd("describe_problem")
+
+    result: dict[str, Any] = {"intent": cmd.intent, "command": cmd.model_dump(), "transcript": text,
+                              "view": None, "speech": "", "say": "", "say_vars": {}}
+
+    def say(key: str, **kw: Any) -> None:
+        """Spoken in the user's language by the app (the key is the English text, translated in web/i18n)."""
+        result["say"], result["say_vars"] = key, kw
+
+    # ---- every role
+    if cmd.intent == "press":
+        label = next((a.get("label", "") for a in actions if str(a.get("id")) == cmd.action_id), "")
+        result["view"] = {"name": "press", "action_id": cmd.action_id}
+        say("Opening {name}.", name=label)
+        return result
+    simple = {"go_back": "back", "go_home": "home", "read_page": "read_page", "read_last_reply": "read_last_reply",
+              "call_1962": "call_1962", "stop_listening": "stop", "yes": "yes", "no": "no",
+              "describe_problem": "describe_problem"}
+    if cmd.intent in simple:
+        result["view"] = {"name": simple[cmd.intent]}
+        if cmd.intent == "call_1962":
+            say("Calling the animal ambulance, 1962.")
+        elif cmd.intent == "stop_listening":
+            say("Voice control is off. Tap the mic to start again.")
+        return result
+    if cmd.intent == "scroll":
+        result["view"] = {"name": "scroll", "direction": "up" if cmd.direction == "up" else "down"}
+        return result
+    if cmd.intent == "change_language":
+        result["view"] = {"name": "language", "lang": cmd.ui_language if cmd.ui_language in languages.LANGUAGES or cmd.ui_language == "en" else "en"}
+        return result
+    if cmd.intent == "choose_role":
+        target = {"farmer": "#/farmers", "doctor": "#/doctors", "district": "#/district"}.get(cmd.role.lower(), "#/")
+        if cmd.role == "farmer" and cmd.farmer_name and (f := find_farmer(cmd.farmer_name)):
+            target = f"#/farmer/{f['id']}"
+            say("Welcome, {name}.", name=f["name"])
+        result["view"] = {"name": "go", "hash": target}
+        return result
+    if cmd.intent == "help":
+        result["view"] = {"name": "help"}
+        say({"farmer": "You can say: my animals, my cases, new problem, read this, back, or just tell me about "
+                       "your sick animal.",
+             "doctor": "You can say: show red cases this week, open case 12, play the farmer's last voice note, "
+                       "call the farmer, read this, or back.",
+             "district": "You can say: show outbreak alerts, show red cases this week, open case 12, read this, "
+                         "or back."}.get(role, "You can say: I am a farmer, I am a doctor, or district official."))
+        return result
+
+    # ---- the farmer: only their own records, never another farmer's
+    if role == "farmer":
+        me = int(screen.get("farmer_id") or 0)
+        if cmd.intent == "new_problem":
+            result["view"] = {"name": "go", "hash": f"#/farmer/{me}/new"}
+            say("Starting a new conversation. Tell me about the animal.")
+        elif cmd.intent == "list_cases" or (cmd.intent == "show_farmer" and not cmd.farmer_name):
+            result["view"] = {"name": "go", "hash": f"#/farmer/{me}/cases"}
+        elif cmd.intent == "open_case":
+            own = db.one("SELECT id FROM cases WHERE id=? AND farmer_id=?", (cmd.case_id, me))
+            if own:
+                result["view"] = {"name": "go", "hash": f"#/farmer/{me}/case/{cmd.case_id}"}
+            else:
+                say("I can only open your own cases.")
+        elif cmd.intent == "play_last_voice_note":
+            result["view"] = {"name": "read_last_reply"}
+        else:   # another farmer, calling, maps and alerts are for the doctor and the district
+            say("Sorry, I did not understand. Say help to hear what you can ask.")
+        return result
+    if cmd.intent in ("new_problem", "describe_problem"):
+        say("Sorry, I did not understand. Say help to hear what you can ask.")
+        return result
+
+    # ---- doctor and district
     farmer = find_farmer(cmd.farmer_name) if cmd.farmer_name else None
     if not farmer and screen.get("farmer_id"):
         farmer = db.one("SELECT * FROM farmers WHERE id=?", (screen["farmer_id"],))
@@ -494,8 +700,6 @@ async def execute_command(text: str, screen: dict[str, Any]) -> dict[str, Any]:
         farmer = db.one("SELECT f.* FROM farmers f JOIN cases c ON c.farmer_id=f.id WHERE c.id=?", (screen["case_id"],))
 
     ack = cmd.spoken_ack
-    result: dict[str, Any] = {"intent": cmd.intent, "command": cmd.model_dump(), "transcript": text}
-
     if cmd.intent == "show_farmer":
         if not farmer:
             result |= {"view": None, "speech": f"I could not find a farmer named {cmd.farmer_name}."}
@@ -534,11 +738,8 @@ async def execute_command(text: str, screen: dict[str, Any]) -> dict[str, Any]:
     elif cmd.intent == "show_alerts":
         n = len(api_alerts())
         result |= {"view": {"name": "map", "focus": "alerts"}, "speech": f"{ack or 'Outbreak alerts.'} {n} active."}
-    elif cmd.intent == "help":
-        result |= {"view": None, "speech": "You can say: show Lakshmi's cases, show red cases this week, "
-                                           "play the farmer's last voice note, call the farmer, or show the map."}
     else:
-        result |= {"view": None, "speech": "Sorry, I did not understand. Say help to hear what you can ask."}
+        say("Sorry, I did not understand. Say help to hear what you can ask.")
     result["speech_language"] = cmd.language if cmd.spoken_ack else "en"
     return result
 
@@ -553,21 +754,38 @@ async def api_voice_command(audio: UploadFile | None = File(None), text: str = F
         raw.parent.mkdir(parents=True, exist_ok=True)
         raw.write_bytes(await audio.read())
         try:
-            tr = await speech.transcribe(raw)
+            # the screen's language helps the speech-to-text with short Tamil / Hindi commands
+            hint = screen_ctx.get("lang") if screen_ctx.get("lang") not in (None, "", "en") else None
+            tr = await speech.transcribe(raw, hint)
             heard = tr.text
         except speech.STTError as e:
             raise HTTPException(503, f"speech-to-text unavailable: {e}")
+        finally:
+            raw.unlink(missing_ok=True)
         if not heard:
-            return {"intent": "unknown", "view": None, "transcript": "",
-                    "speech": "Sorry, I could not hear clearly. Please speak again.", "speech_language": "en"}
+            return {"intent": "unknown", "view": None, "transcript": "", "speech": "", "speech_audio_url": None,
+                    "say": "Sorry, I could not hear clearly. Please speak again.", "say_vars": {}, "heard_nothing": True}
     if not heard:
         raise HTTPException(400, "send audio or text")
     result = await execute_command(heard, screen_ctx)
     result["speech_audio_url"] = None
-    if speak:
+    if speak and result.get("speech"):
         ogg = await speech.synthesize(result["speech"], result.get("speech_language", "en"))
         result["speech_audio_url"] = _media_url(str(ogg)) if ogg else None
     return result
+
+
+class SpeakIn(BaseModel):
+    text: str
+    lang: str = "en"
+
+
+@router.post("/speak")
+async def api_speak(body: SpeakIn):
+    """The app's own spoken answers ("Opening My animals."), in the user's language with Sarvam's voice."""
+    text = body.text.strip()[:500]
+    ogg = await speech.synthesize(text, body.lang) if text else None
+    return {"url": _media_url(str(ogg)) if ogg else None}
 
 
 @router.post("/transcribe")

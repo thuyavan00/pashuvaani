@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=78`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=79`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
@@ -574,6 +574,7 @@ function bindTalk(f) {
   const form = $("#talk-form");
   const base = `#/farmer/${f.id}`;
   form.q.addEventListener("input", () => form.classList.toggle("has-text", !!form.q.value.trim()));
+  talkSend = (fd, shown) => send(fd, shown);
 
   const send = async (fd, shown, note) => {
     mic.classList.add("busy");
@@ -587,6 +588,7 @@ function bindTalk(f) {
       talkState = { farmerId: f.id, note: r.conversation ? "" : (caseId ? t("Done. {name} can see this case now.", { name: myVet(f).name }) : "") };
       await navigateTo(caseId ? `${base}/c/${caseId}` : base);
       playReply(outs[outs.length - 1]);
+      await waitIdle();
     } catch (e) {
       console.error(e);
       app.querySelectorAll(".pending, .typing").forEach(el => el.remove());
@@ -1474,7 +1476,7 @@ async function renderDistrictHome(params) {
   drawList();
 
   try {
-    const { mountDistrict } = await import("/static/district3d.js?v=78");
+    const { mountDistrict } = await import("/static/district3d.js?v=79");
     if (!document.body.contains(box)) return;          // the user moved on while it loaded
     box.innerHTML = "";
     districtScene = await mountDistrict(box, v, {
@@ -1523,6 +1525,7 @@ async function route() {
   if (mapInstance) { mapInstance.remove(); mapInstance = null; }
   if (districtScene) { districtScene.dispose(); districtScene = null; }
   if (chatPoll) { clearInterval(chatPoll); chatPoll = null; }
+  talkSend = null;
   const role = roleOf(location.hash);
   await useLang(role ? roleLang(role) : "en");
   await getStatus();
@@ -1575,6 +1578,7 @@ async function route() {
     console.error(e);
   }
   bindLangPicker();
+  updateVoiceControlText();
   window.scrollTo(0, 0);
   $("#view")?.focus({ preventScroll: true });
 }
@@ -1617,38 +1621,193 @@ function staffBase() {
   return p[0] === "doctor" ? `#/doctor/${p[1]}` : "#/district";
 }
 
-async function applyResult(r) {
-  feedback(r.transcript, r.speech);
-  const v = r.view;
+// Phrases the server asks the app to say; listed here so the translation scripts pick them up.
+const SERVER_SAYS = [N("Opening {name}."), N("Calling the animal ambulance, 1962."),
+  N("Voice control is off. Tap the mic to start again."), N("Welcome, {name}."),
+  N("Starting a new conversation. Tell me about the animal."), N("I can only open your own cases."),
+  N("Sorry, I did not understand. Say help to hear what you can ask."),
+  N("Sorry, I could not hear clearly. Please speak again."),
+  N("You can say: my animals, my cases, new problem, read this, back, or just tell me about your sick animal."),
+  N("You can say: show red cases this week, open case 12, play the farmer's last voice note, call the farmer, read this, or back."),
+  N("You can say: show outbreak alerts, show red cases this week, open case 12, read this, or back."),
+  N("You can say: I am a farmer, I am a doctor, or district official.")];
+
+// Buttons that cannot be undone wait for a spoken "yes".
+const VC_DANGER = "[data-close], [data-clear-human], button[value=clear], #reply-form .send";
+let pendingConfirm = null;
+
+const vcLabel = el => (el.getAttribute("aria-label") || el.querySelector("h2, b, .t")?.textContent
+  || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+
+// Every button and link visible now, numbered, so "open my animals" can press the right one.
+function collectActions() {
+  const out = [];
+  let i = 0;
+  app.querySelectorAll("a[href], button, [role=button]").forEach(el => {
+    if (!el.getClientRects().length || el.closest("[hidden]") || el.disabled) return;
+    const label = vcLabel(el);
+    if (!label) return;
+    el.dataset.vc = String(++i);
+    out.push({ id: String(i), label });
+  });
+  return out.slice(0, 80);
+}
+
+function screenContext() {
+  const p = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
+  const role = roleOf(location.hash) || "";
+  const ctx = { ...screen, role, lang: UI, pending_confirm: !!pendingConfirm, actions: collectActions() };
+  if (role === "farmer" && p[1]) {
+    ctx.farmer_id = Number(p[1]);
+    ctx.view = !p[2] || p[2] === "c" ? "chat" : p[2];
+  } else if (!role) ctx.view = p[0] || "start";
+  return ctx;
+}
+
+// Wait until the app has finished talking (Sarvam voice or the browser's voice), at most 60 s.
+function waitIdle(maxMs = 60000) {
+  const t0 = Date.now();
+  return new Promise(res => {
+    const tick = () => {
+      const talking = !player.paused && !player.ended;
+      const tts = "speechSynthesis" in window && speechSynthesis.speaking;
+      if ((!talking && !tts) || Date.now() - t0 > maxMs) res(); else setTimeout(tick, 150);
+    };
+    setTimeout(tick, 250);
+  });
+}
+
+// Say something in the screen's language: Sarvam's voice for Indian languages, the browser's for English.
+async function vcSay(text, lang = UI) {
+  if (!text) return;
+  if (lang !== "en") {
+    try {
+      const r = await api("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) });
+      if (r.url && await playAudio(r.url)) { await waitIdle(); return; }
+    } catch { /* fall back to the browser's voice */ }
+  }
+  speak(text, lang);
+  await waitIdle();
+}
+
+function pageText() {
+  const chat = [...app.querySelectorAll("#chat-scroll .bub:not(.me):not(.typing)")].pop();
+  if (chat) return chat.firstElementChild?.textContent.trim() || chat.textContent.trim();
+  const bits = [...app.querySelectorAll("h1, .page-title .sub, .hero .title, .lead, .chat-empty p, main h2")]
+    .map(el => el.textContent.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return [...new Set(bits)].slice(0, 6).join(". ").slice(0, 450);
+}
+
+function roleHome() {
+  const p = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
+  if (p[0] === "farmer" && p[1]) return `#/farmer/${p[1]}`;
+  if (p[0] === "doctor" && p[1]) return `#/doctor/${p[1]}`;
+  if (p[0] === "district") return "#/district";
+  return "#/";
+}
+
+let talkSend = null;   // set by the farmer's chat page: sends a voice note to PashuVaani
+
+// The farmer described the animal to the voice control: hand the same recording to the chat.
+async function describeProblem(src, heard) {
+  const home = roleHome();
+  if (!$("#talk-form")) await navigateTo(home);
+  if (!talkSend) return;
+  const fd = new FormData();
+  if (src.blob) {
+    fd.append("audio", src.blob, src.blob.type.includes("ogg") ? "note.ogg" : src.blob.type.includes("mp4") ? "note.m4a" : "note.webm");
+    if (heard) fd.append("transcript", heard);
+  } else fd.append("text", heard || src.text || "");
+  await talkSend(fd, src.blob ? `🎙️ ${heard || t("Voice note")}` : (heard || src.text));
+}
+
+async function applyResult(r, src = {}) {
+  const v = r.view || {};
+  const said = r.say ? t(r.say, r.say_vars || {}) : r.speech;
+  feedback(r.transcript, said);
+  if (v.name !== "yes" && v.name !== "no") pendingConfirm = null;
+  switch (v.name) {
+    case "press": {
+      const el = app.querySelector(`[data-vc="${CSS.escape(String(v.action_id))}"]`);
+      if (!el) { await vcSay(t("Sorry, I did not understand. Say help to hear what you can ask.")); return; }
+      if (el.matches(VC_DANGER)) {
+        pendingConfirm = el;
+        const q = t("Are you sure: {name}? Say yes or no.", { name: vcLabel(el) });
+        feedback(r.transcript, q);
+        await vcSay(q);
+        return;
+      }
+      el.click();
+      if (!el.matches("[data-play], [data-tts], [data-listen], [data-speak], [data-say-en]")) await vcSay(said);
+      return;
+    }
+    case "yes": {
+      const el = pendingConfirm;
+      pendingConfirm = null;
+      if (el && el.isConnected) { el.click(); await vcSay(t("Done.")); }
+      else await vcSay(t("Sorry, I did not understand. Say help to hear what you can ask."));
+      return;
+    }
+    case "no": pendingConfirm = null; await vcSay(t("Okay, I did not do it.")); return;
+    case "back": history.back(); return;
+    case "home": await navigateTo(roleHome()); return;
+    case "go": await navigateTo(v.hash); await vcSay(said); return;
+    case "read_page": {
+      const text = pageText() || t("There is nothing to read on this page.");
+      feedback(r.transcript, text);
+      await vcSay(text);
+      return;
+    }
+    case "read_last_reply": {
+      const b = [...app.querySelectorAll(".bub:not(.me) [data-play], .bub:not(.me) [data-tts], .notice [data-listen]")].pop();
+      if (b) { b.click(); await waitIdle(); } else await vcSay(t("There is no answer to play yet."));
+      return;
+    }
+    case "call_1962": await vcSay(said); location.href = "tel:1962"; return;
+    case "stop": vcOff(); await vcSay(said); return;
+    case "scroll": {
+      const box = $("#chat-scroll") || document.scrollingElement;
+      box.scrollBy({ top: (v.direction === "up" ? -0.7 : 0.7) * innerHeight, behavior: "smooth" });
+      return;
+    }
+    case "language": {
+      const role = roleOf(location.hash);
+      if (role) { try { localStorage.setItem(`pv-ui-${role}`, v.lang); } catch { /* private mode */ } }
+      await route();
+      await vcSay(t("Okay."));
+      return;
+    }
+    case "describe_problem": await describeProblem(src, r.transcript); return;
+    case "help": await vcSay(said); return;
+  }
+  // doctor and district views (filters, a farmer, a case, the map, a call, a voice note)
   const base = staffBase();
   const isDoctor = base.startsWith("#/doctor");
-  if (v) {
-    if (v.name === "farmer") await navigateTo(`${base}/farmer/${v.farmer_id}`);
-    else if (v.name === "cases") {
-      const q = new URLSearchParams();
-      const f = v.filters || {};
-      if (f.urgency && f.urgency !== "any") q.set("urgency", f.urgency);
-      if (f.days) q.set("days", f.days);
-      q.set("open_only", f.open_only ? "true" : "false");
-      if (f.district && !isDoctor) q.set("district", f.district);
-      await navigateTo(`${base}/cases?${q}`);
-    } else if (v.name === "case") await navigateTo(`${base}/case/${v.case_id}`);
-    else if (v.name === "map") await navigateTo(isDoctor ? `${base}/map${v.focus ? "?focus=alerts" : ""}` : `#/district${v.focus ? "?focus=alerts" : ""}`);
-    else if (v.name === "call") { window.location.href = tel(v.phone); }
+  if (v.name === "farmer") await navigateTo(`${base}/farmer/${v.farmer_id}`);
+  else if (v.name === "cases") {
+    const q = new URLSearchParams();
+    const f = v.filters || {};
+    if (f.urgency && f.urgency !== "any") q.set("urgency", f.urgency);
+    if (f.days) q.set("days", f.days);
+    q.set("open_only", f.open_only ? "true" : "false");
+    if (f.district && !isDoctor) q.set("district", f.district);
+    await navigateTo(`${base}/cases?${q}`);
+  } else if (v.name === "case") await navigateTo(`${base}/case/${v.case_id}`);
+  else if (v.name === "map") await navigateTo(isDoctor ? `${base}/map${v.focus ? "?focus=alerts" : ""}` : `#/district${v.focus ? "?focus=alerts" : ""}`);
+  else if (v.name === "call") { window.location.href = tel(v.phone); }
+  if (r.say) await vcSay(said);
+  else {
+    const spoken = r.speech_audio_url ? await playAudio(r.speech_audio_url) : false;
+    if (!spoken) speak(r.speech, r.speech_language);
+    await waitIdle();
   }
-  const spoken = r.speech_audio_url ? await playAudio(r.speech_audio_url) : false;
-  if (!spoken) speak(r.speech, r.speech_language);
-  if (v && v.name === "play") {
+  if (v.name === "play") {
     await navigateTo(v.case_id ? `${base}/case/${v.case_id}` : `${base}/farmer/${v.farmer_id}`);
     const el = document.getElementById(`msg-${v.message_id}`);
     if (el) { el.classList.add("playing"); el.scrollIntoView({ behavior: "smooth", block: "center" }); }
-    await new Promise(res => {
-      if (spoken) player.addEventListener("ended", res, { once: true });
-      else if ("speechSynthesis" in window) { const t = setInterval(() => { if (!speechSynthesis.speaking) { clearInterval(t); res(); } }, 200); }
-      else res();
-    });
     if (v.media_url) await playAudio(v.media_url);
     else speak(v.transcript, v.language);
+    await waitIdle();
   }
 }
 
@@ -1656,24 +1815,134 @@ async function sendCommand({ blob, text }) {
   const fd = new FormData();
   if (blob) fd.append("audio", blob, blob.type.includes("ogg") ? "cmd.ogg" : blob.type.includes("mp4") ? "cmd.m4a" : "cmd.webm");
   if (text) fd.append("text", text);
-  fd.append("screen", JSON.stringify(screen));
+  fd.append("screen", JSON.stringify(screenContext()));
   $("#mic")?.classList.add("busy");
+  vcState("thinking");
   try {
-    await applyResult(await api("/api/voice/command", { method: "POST", body: fd }));
+    const r = await api("/api/voice/command", { method: "POST", body: fd });
+    vcState(vc.on ? "speaking" : "off");
+    await applyResult(r, { blob, text });
   } catch (e) {
     const msg = String(e).startsWith("Error: 503")
       ? t("Voice commands need a speech-to-text key (GEMINI_API_KEY in .env), which is not set. Type the command instead.")
       : t("Sorry, something went wrong. Please try again.");
     feedback("", msg);
-    speak(msg, UI);
+    await vcSay(msg);
     console.error(e);
   } finally {
     $("#mic")?.classList.remove("busy");
+    if (!vc.on) vcState("off");
   }
+}
+
+/* ---------- voice control on every page: tap once, then just talk. It listens, stops by itself when you
+   stop speaking, does what you said, answers, and listens again. Say "stop" (or tap) to end it. */
+const vc = { on: false, stream: null, rec: null, misses: 0 };
+
+function vcState(s) {
+  const dock = $("#vc"), btn = $("#vc-mic");
+  if (!dock) return;
+  dock.dataset.state = s;
+  btn.setAttribute("aria-pressed", String(vc.on));
+  $("#vc-status").textContent = { listening: t("Listening…"), thinking: t("Thinking…"), speaking: t("Speaking…"),
+    off: t("Voice control") }[s] || "";
+}
+
+function vcOff() {
+  vc.on = false;
+  if (vc.rec && vc.rec.state === "recording") vc.rec.stop();
+  vc.stream?.getTracks().forEach(tr => tr.stop());
+  vc.stream = null;
+  vcState("off");
+}
+
+// Record one command. Stops by itself after ~1 s of silence once you have spoken; null if nothing was said.
+async function vcListenOnce() {
+  if (!vc.stream) vc.stream = await navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true } });
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const an = ctx.createAnalyser();
+  an.fftSize = 1024;
+  ctx.createMediaStreamSource(vc.stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  const rec = new MediaRecorder(vc.stream);
+  vc.rec = rec;
+  const parts = [];
+  rec.ondataavailable = e => e.data.size && parts.push(e.data);
+  const done = new Promise(res => { rec.onstop = res; });
+  rec.start(100);
+  const t0 = performance.now();
+  let floor = 0, n = 0, spoke = false, loudFor = 0, quietSince = 0;
+  await new Promise(res => {
+    const step = () => {
+      if (rec.state !== "recording") return res();
+      an.getFloatTimeDomainData(buf);
+      const rms = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length);
+      const now = performance.now(), el = now - t0;
+      if (el < 300) { floor += rms; n++; return setTimeout(step, 50); }
+      const thr = Math.max(0.015, (floor / Math.max(n, 1)) * 3);
+      if (rms > thr) { loudFor += 50; quietSince = 0; if (loudFor >= 150) spoke = true; }
+      else { loudFor = 0; if (!quietSince) quietSince = now; }
+      if ((spoke && quietSince && now - quietSince > 1100) || el > 15000 || (!spoke && el > 7000)) { rec.stop(); return res(); }
+      setTimeout(step, 50);
+    };
+    step();
+  });
+  await done;
+  ctx.close();
+  if (!spoke) return null;
+  const blob = new Blob(parts, { type: rec.mimeType });
+  return blob.size > 2000 ? blob : null;
+}
+
+async function vcLoop() {
+  while (vc.on) {
+    vcState("listening");
+    let blob = null;
+    try { blob = await vcListenOnce(); } catch (e) {
+      console.error(e); vcOff(); feedback("", t("Please allow the microphone to speak.")); return;
+    }
+    if (!vc.on) break;
+    if (!blob) {
+      if (++vc.misses >= 2) { vcOff(); await vcSay(t("Voice control is off. Tap the mic to start again.")); }
+      continue;
+    }
+    vc.misses = 0;
+    await sendCommand({ blob });
+    await waitIdle();
+  }
+  vcState("off");
+}
+
+function bindVoiceControl() {
+  const btn = $("#vc-mic"), form = $("#vc-form");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    if (vc.on) { vcOff(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { feedback("", t("This browser cannot record. Please type instead.")); return; }
+    if (recorder && recorder.state === "recording") recorder.stop();
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    player.pause();
+    vc.on = true; vc.misses = 0;
+    vcLoop();
+  });
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const q = form.q.value.trim();
+    if (q) { form.q.value = ""; sendCommand({ text: q }); }
+  });
+  vcState("off");
+}
+
+function updateVoiceControlText() {
+  $("#vc-mic")?.setAttribute("aria-label", t("Voice control: tap and speak"));
+  const q = $("#vc-form input");
+  if (q) { q.placeholder = t("Or type a command…"); q.setAttribute("aria-label", t("Type a command")); }
+  if (!vc.on) vcState("off");
 }
 
 let recorder = null, chunks = [], stopTimer = null;
 async function toggleRecording(mic, hint, onBlob, listeningText, maxSeconds = 60) {
+  if (vc.on) vcOff();
   if (recorder && recorder.state === "recording") { clearTimeout(stopTimer); recorder.stop(); return; }
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { feedback("", t("This browser cannot record. Please type instead.")); return; }
   try {
@@ -1712,4 +1981,5 @@ function bindCommands() {
 /* ------------------------------------------------------------------ boot: always start at the role chooser */
 
 if (location.hash && location.hash !== "#/") history.replaceState(null, "", "#/");
+bindVoiceControl();
 route();

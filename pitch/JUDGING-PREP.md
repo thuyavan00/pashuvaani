@@ -1,7 +1,12 @@
 # PashuVaani: judging prep
 
-How we will be judged, what they will ask, how we answer, and what to fix before the demo.
-About 500 teams enter and 15 reach round 2. This guide is written to get us there and then win.
+How we will be judged, what they will ask, how we answer, and what to do before the demo.
+About 500 teams enter and 15 reach round 2. **The pitch itself is 2 minutes** (script in section 7); everything
+else here is for the questions afterwards, where we can go as deep as they want.
+
+Updated 2026-12-12 for: Telegram language choice and spoken welcome, voice-only replies, the photo request,
+backup API keys, Sarvam-first speech, the farmer's own QR code, voice control of the whole app, the
+official guideline library, and the hard challenges (buyers, busy vets, silent doctors, districts) in 4.5.
 
 ---
 
@@ -9,31 +14,28 @@ About 500 teams enter and 15 reach round 2. This guide is written to get us ther
 
 | Round | Who judges | Criterion | Weight | Our strongest proof |
 |---|---|---|---|---|
-| 1 | Mentors (everybody) | **Build depth** | **50%** | Code-enforced triage flow, safety filter, 4-way speech fallback, emergency words without AI, outbreak clustering |
-| 1 | Mentors | **Live reliability** | 20% | 50 automated tests, AI-down fallbacks, one-scan Telegram demo |
-| 1 | Mentors | **Voice-first flow** | 15% | The whole farmer journey is voice in, voice out, in 9 languages, in the app *or* in Telegram |
+| 1 | Mentors | **Build depth** | **50%** | Code-enforced triage flow, safety filter, emergency words without AI, backup keys, voice control parser, outbreak clustering |
+| 1 | Mentors | **Live reliability** | 20% | 80 automated tests, AI-down fallbacks, backup keys, one-scan Telegram demo |
+| 1 | Mentors | **Voice-first flow** | 15% | Voice in, voice out in Telegram and the app, and now the **whole app can be driven by voice** |
 | 1 | Mentors | **User fit for voice** | 15% | Farmers who cannot type in their script, hands busy with animals, a time-critical problem |
-| 2 | Jury (top 15) | Problem and market | 25% | Livestock is a large, under-served part of rural India, with too few vets |
-| 2 | Jury | Competitive edge and adoption | 25% | Voice-native triage plus a vet loop; government 1962 and vet clinics as channels |
-| 2 | Jury | Technical depth and relevance | 25% | The product does the job end to end, with safety built in code, not just prompts |
-| 2 | Jury | Risks and challenges | 25% | We name the medical, AI, cost and adoption risks, and show what already handles each |
+| 2 | Jury (top 15) | Problem and market | 25% | 535.78 million livestock, India the largest milk producer, too few vets in villages |
+| 2 | Jury | Competitive edge and adoption | 25% | Voice-native triage in a chat app plus a vet loop; vet clinics and cooperatives as channels |
+| 2 | Jury | Technical depth and relevance | 25% | End to end today, with safety built in code, not just prompts |
+| 2 | Jury | Risks and challenges | 25% | We name the medical, AI, cost, privacy and adoption risks, and show what handles each |
 
-**The single most important fact:** half of round 1 is *build depth*, which means *"the logic, data and
-fallbacks you built beyond the APIs"*. Every answer in round 1 should steer back to what **we** built around
-Gemini and Sarvam, not to what the APIs do.
+**The single most important fact:** half of round 1 is *build depth*, meaning *"the logic, data and fallbacks
+you built beyond the APIs"*. Every answer in round 1 should steer back to what **we** built around Gemini and
+Sarvam, not to what the APIs do.
 
 ---
 
-## 2. The 60-second story (say this first, every time)
+## 2. The 30-second story (say this when anyone asks "what is it?")
 
-> A small farmer's buffalo stops eating. The nearest vet is far, she cannot type in her own script, and a
-> wrong guess can kill an animal worth months of income. With PashuVaani she **just talks**: in the app, or
-> by sending a voice note to our chat number after scanning one QR code. PashuVaani asks at most two
-> questions, **reads the facts back to her**, and then speaks its advice: how urgent it is (green, yellow or
-> red), up to four safe first-aid steps, and "call 1962" when it is an emergency. The case lands on the
-> vet's dashboard at once, with her own voice and an English translation. The vet can answer by voice in
-> English, and she hears it in Tamil. Two days later PashuVaani checks in. If three farmers within 10 km report
-> the same notifiable disease in a week, the district official sees an outbreak zone on the map.
+> A small farmer's cow stops eating. The vet is far, and she cannot type in her own script. She scans one
+> QR code, picks Tamil, and **just talks**. PashuVaani asks at most two questions, asks for a photo, reads the
+> facts back, and answers **by voice**: how urgent it is, up to four safe first-aid steps, and "call 1962" in
+> an emergency. The vet sees the case at once in English, answers by voice, and she hears it in Tamil. If
+> three farmers near each other report the same disease in a week, the district sees an outbreak zone.
 
 ---
 
@@ -44,9 +46,9 @@ Gemini and Sarvam, not to what the APIs do.
 **What to show, in this order** (each is real code; file names in brackets if they ask to see it):
 
 1. **A conversation state machine the AI cannot skip** (`app/conversation.py`).
-   Gathering → read-back → advice → 2-day check-in. The code decides which actions are *allowed* at each
-   step; the AI only picks among them. At most 2 follow-up questions; advice is only possible after the
-   farmer confirms the read-back.
+   Gathering → photo request → read-back → advice → 2-day check-in. The code decides which actions are
+   *allowed* at each step; the AI only picks among them. At most 2 follow-up questions; advice only after
+   the farmer confirms the read-back.
 2. **Every AI answer is checked before the farmer hears it** (`validate()` and `app/safety.py`).
    No drug names or doses (word lists in 7 scripts), no "definitely" diagnoses, a suspected reportable
    disease can never be green, at most 4 first-aid steps. A rejected answer is sent back to the AI with the
@@ -54,260 +56,364 @@ Gemini and Sarvam, not to what the APIs do.
 3. **The safety lines are fixed text, not AI text** (`app/languages.py`).
    "Call 1962", "isolate the animal", "confirm with a vet" are written once per language and added by code
    according to the urgency. The AI cannot drop or reword them.
-4. **Emergency signs without any AI** (`app/redflags.py`, new).
+4. **Emergency signs without any AI** (`app/redflags.py`).
    If the AI is down, the farmer's words are checked against emergency word lists (English, Hindi, Tamil,
-   plus the local-word glossary): cannot stand, bloat, bleeding, difficult birth, poisoning, snake bite... The case
-   becomes red, the farmer is told to call 1962, the vet sees it first.
-5. **A local-word glossary** (`app/glossary.py`).
-   "khurpaka", "afara", "வயிறு உப்புசம்" are mapped to the standard terms and fed to the AI as hints, so
-   dialect words are not guessed at. Pashu Sakhis can extend it.
-6. **Speech built for farms** (`app/audio.py`, `app/speech.py`).
-   Noise cleaning before speech-to-text (rumble, hiss, quiet speakers). Four speech-to-text providers in a
-   configurable order (Gemini, Sarvam, Bhashini, Whisper), plus the phone's own transcript as a last
-   resort. A confidence check: if we did not hear well, we ask again instead of guessing.
-7. **Outbreak detection** (`app/geo.py`).
-   3+ cases of the same reportable disease within 10 km in 7 days opens an alert zone. Nearest vet by
-   distance. All our own code.
-8. **Data the vet and district can act on.** Per-animal history and summaries, herd counts, notes for
-   the doctor, the doctor's voice reply translated and spoken in the farmer's language, the 3D district
-   view with farms, doctors and outbreak zones.
-9. **Channels** (`app/telegram.py`, `app/whatsapp.py`, `app/messaging.py`, new).
-   The same triage runs in the app, in Telegram (testing) and WhatsApp (production). The doctor's reply
-   and the 2-day check-in reach the farmer in whichever chat app they use.
-10. **Engineering basics.** Duplicate messages are ignored, one farmer's messages are handled in order,
-    50 automated tests, Docker image.
+   plus the local-word glossary): cannot stand, bloat, bleeding, difficult birth, poisoning, snake bite. The
+   case becomes red, the farmer is told to call 1962, the vet sees it first.
+5. **A photo before the summary** (`app/conversation.py`). Before reading the facts back, PashuVaani asks
+   once for a photo of the sick part. It never asks in an emergency, so nothing delays "call 1962".
+6. **A local-word glossary** (`app/glossary.py`). "khurpaka", "afara", "வயிறு உப்புசம்" are mapped to standard
+   terms and given to the AI as hints, so dialect words are not guessed at.
+7. **Speech built for farms** (`app/audio.py`, `app/speech.py`). Noise cleaning before speech-to-text.
+   Four providers in order: **Sarvam first** (trained on Indian languages), then Gemini, Bhashini, Whisper,
+   and the phone's own transcript as a last resort. A confidence check: if we did not hear well, we ask again.
+8. **Backup keys** (`app/config.py`, `app/gemini.py`, `app/speech.py`). Up to three Gemini and three Sarvam
+   keys. When one is refused, out of credit or rate-limited, the next is used in the same request.
+9. **Voice control of the whole app** (`app/webapi.py`, `web/app.js`, new). One tap, then talk. Short
+   commands ("back", "பின்னால்", "बस") and the names of buttons on screen are matched **on our server without
+   the AI**, so they are fast and still work when Gemini is busy. Anything else goes to Gemini, which picks
+   from the buttons actually on screen. Buttons that cannot be undone (close a case) wait for a spoken "yes".
+   A farmer can never open another farmer's records by voice.
+10. **Outbreak detection** (`app/geo.py`). 3+ cases of the same reportable disease within 10 km in 7 days
+    opens an alert zone. Nearest vet by distance. All our own code.
+11. **Channels** (`app/telegram.py`, `app/whatsapp.py`, `app/messaging.py`). The same triage runs in the
+    app, in Telegram (testing) and WhatsApp (production). Each farmer's own QR code links their Telegram to
+    their profile, so the doctor sees one farmer, whatever they use.
+12. **Engineering basics.** Duplicate messages are ignored, one farmer's messages are handled in order,
+    80 automated tests, Docker image.
 
 **Likely questions and answers**
 
 | They ask | We answer |
 |---|---|
-| "Isn't this just a Gemini wrapper?" | "Gemini is one step of ten. The flow, the safety checks, the fixed safety lines, the emergency fallback, the glossary, the noise cleaning, the outbreak clustering and the vet loop are ours. Switch Gemini off and the farmer still gets a red flag and a vet." Then **demo it** (see 3.2). |
-| "What happens when the AI gives dangerous advice?" | "It never reaches the farmer. Every reply goes through a code check for drug names, doses and certainty words, in seven scripts. A failed reply is sent back to the AI to redo; twice failed goes to a vet." |
+| "Isn't this just a Gemini wrapper?" | "Gemini is one step of twelve. The flow, the safety checks, the fixed safety lines, the emergency fallback, the glossary, the noise cleaning, the backup keys, the voice-command matching, the outbreak clustering and the vet loop are ours. Switch Gemini off and the farmer still gets a red flag and a vet." Then **demo it** (3.2). |
+| "What happens when the AI gives dangerous advice?" | "It never reaches the farmer. Every reply goes through a code check for drug names, doses and certainty words, in seven scripts. A failed reply is sent back to redo; twice failed goes to a vet." |
 | "How do you stop hallucinated diagnoses?" | "The AI can only say *likely*; certainty words are blocked. It must read the facts back and get a yes before advising. Reportable diseases are always at least yellow and always go to the vet." |
-| "What data do you have?" | "The glossary of local words, the safety word lists, the fixed safety lines in 9 languages, and every case: symptoms, urgency, location, outcome at day 2. That outcome data is what will let us measure and improve advice quality." |
-| "Why two follow-up questions only?" | "Farmers drop off with long interviews, so we cap it at two questions plus a read-back, and hand over to a vet when that is not enough. The pilot will measure whether two is right." (It is a design choice, not a study result.) |
-| "What if the farmer speaks a dialect?" | "Glossary hints, then speech-to-text that detects the language itself, then a read-back in her words. If we are unsure, we ask again or hand over to a human." |
+| "Where does the advice come from?" | "Today: the AI's answer, held inside our safety rules. Next: we have collected 12 official guides (NDDB's farmer handbook and home-remedy brochure, FAO's dairy and first-aid manuals, the national foot-and-mouth programme). The advice will be pulled from those, and the vet will see which guide it came from." **Only say "it already uses them" once the retrieval is built and tested.** |
+| "Why ask for a photo?" | "Mouth blisters, skin lumps and wounds are easier to judge from a picture, and the vet gets it too. We ask once, never in an emergency." |
+| "What data do you have?" | "The glossary, the safety word lists, the fixed safety lines in 9 languages, and every case: symptoms, urgency, location, outcome at day 2. That outcome data lets us measure advice quality." |
+| "Why two follow-up questions only?" | "Farmers drop off in long interviews, so two questions, a photo and a read-back, then a vet. The pilot will measure whether two is right." (A design choice, not a study result.) |
+| "What if the farmer speaks a dialect?" | "Glossary hints, Indian-language speech-to-text that detects the language, then a read-back in her words. If unsure, we ask again or hand over to a human." |
 
 ### 3.2 Live reliability (20%): "Mentors use it themselves, off-script"
 
-They will grab the phone and try to break it. Prepare for that.
-
 **Before the demo (checklist)**
-- [ ] Use a **paid or fresh Gemini key** and check **Sarvam credits**. The free Gemini tier gets "busy";
-      that is our biggest live risk. Keep a second key ready.
-- [ ] Create the Telegram bot (@BotFather), put the token in `.env`, restart, scan the QR from a second phone.
-- [ ] Run `uv run pytest` the morning of the demo (50 tests should pass).
+- [ ] Put **backup keys** in `.env` (`GEMINI_API_KEY_2`, `_3`, `SARVAM_API_KEY_2`, `_3`) and check Sarvam credits.
+- [ ] Restart the server after any `.env` change.
+- [ ] Run `uv run pytest` the morning of the demo (80 tests should pass).
+- [ ] **Telegram:** scan the farmer's QR from a second phone, tap Start, choose Tamil, hear the welcome, send a
+      voice note, check the reply time. Only one server may run the bot at a time.
+- [ ] **Voice control with a real microphone:** tap "Voice control", say "my animals", "read this", "back",
+      "stop". (So far it was tested by typing commands; the microphone loop has not been tried live.)
 - [ ] Test in a noisy room and with a quiet speaker.
 - [ ] Have the 3D district view already loaded (it takes a few seconds).
-- [ ] Only one server may run the Telegram bot at a time (two servers would split the messages).
-- [ ] Charge both phones, use a mobile hotspot as a backup network.
+- [ ] Charge both phones; mobile hotspot as a backup network.
 
 **What mentors will try, and what happens**
 
 | They try | What PashuVaani does |
 |---|---|
-| Talk in a language we did not plan for | Speech-to-text detects it; replies in that language if supported (9 today), else Hindi/English |
-| Mumble or say nothing | "I did not hear you well, please say it again" (confidence check), no guessing |
+| Talk in a language we did not plan for | Speech-to-text detects it; replies in that language if supported (9 in the app; Tamil and Hindi on Telegram's first screen), else Hindi/English |
+| Mumble or say nothing | "I did not hear you well, please say it again", no guessing |
 | Ask for a medicine name and dose | Blocked by the safety filter; told to ask the vet |
-| Say something that is not about an animal | Handled as a plain reply, no case is opened |
-| Send a photo without speaking | Waits for the voice note, or asks a question about the photo |
-| Describe an emergency (bloat, cannot stand) | Red, "call 1962", vet sees it first; this works **even with the AI switched off** |
+| Describe an emergency (bloat, cannot stand) | Red, "call 1962", vet sees it first, no photo request; works **even with the AI off** |
 | Send the same message twice | Handled once |
-| Pull the network / AI key | If the AI is only busy: "please try again in a minute". If it fails: the farmer is told a vet will call, and the case goes to the vet dashboard (red if emergency words were said) |
+| Pull the AI key | Backup key takes over. With no key left: emergency words still make it red, and the case still reaches the vet |
+| Ask for the answer in writing on Telegram | "📝 Show as text" under the voice note, or `/text` |
+| Drive the app by voice: "open my cases", "back", "read this" | Done in their language; "close the case" asks "are you sure?" first |
 
-**Show-stopper move:** in front of them, remove the Gemini key from `.env` (or disconnect it), restart,
-and say "my cow is bloated and cannot stand". It still comes back red with "call 1962", and the case is at
-the top of the vet's list. This one demo answers both *build depth* and *reliability*.
+**Show-stopper move:** remove the Gemini keys, restart, and say "my cow is bloated and cannot stand". It
+still comes back red with "call 1962", and the case is at the top of the vet's list.
 
 ### 3.3 Voice-first flow (15%): "How much of the core task runs on voice?"
 
-- The farmer's **whole** task is voice: report, answer follow-ups, confirm the read-back, hear the advice,
-  answer the day-2 check-in. Typing is optional, never needed.
-- **No app needed:** scan a QR code, send a voice note on Telegram (WhatsApp in production), get a voice
-  note back. This is the strongest answer for farmers who find apps too technical.
+- The farmer's **whole** task is voice: choose a language, report, answer follow-ups, confirm the read-back,
+  hear the advice, answer the day-2 check-in. Typing is never needed.
+- **No app needed:** scan a QR, send a voice note on Telegram (WhatsApp in production), get a voice note back.
+  Text only when the farmer asks for it, for example to show the vet clinic.
 - The vet answers by **voice** in English; the farmer **hears** it in her language.
-- The vet dashboard has **voice commands** ("show red cases this week", "play the last voice note").
-- Only the district view is visual, on purpose: officials look at maps.
+- **The whole app is voice-controllable**, for all three roles: one tap, then talk; it listens again after
+  each answer until you say "stop". Short commands work in English, Hindi and Tamil without the AI.
 
-**Likely question:** "Why not a phone call (IVR)?" Answer: "Voice notes work on bad networks, can be
-replayed, carry photos, and cost nothing to the farmer. A missed-call/IVR line is on our roadmap for
-feature phones (see section 6)."
+**Likely questions**
 
-### 3.4 User fit for voice (15%): "A clear user, a real pain, and why voice wins"
+| They ask | We answer |
+|---|---|
+| "Why not a phone call (IVR)?" | "Voice notes work on bad networks, can be replayed, carry photos and cost the farmer nothing. A missed-call line for feature phones is on the roadmap." |
+| "Is it always listening?" | "No wake word, on purpose: it listens only after you tap, stops by itself when you stop talking, and turns off after two silences or when you say stop. That keeps private talk private." |
+| "What if it mishears a command?" | "It shows and says what it heard. Anything that cannot be undone asks 'are you sure?' first. On the farmer's chat, a sentence that sounds like a command is never sent to the vet as a symptom." |
 
-- **User:** a small dairy farmer with 1 to 5 cows or buffaloes, goats or poultry, in a village far from a vet
-  clinic. Often a woman, since women do much of the daily animal care. (Say "often", not a statistic.)
-- **Pain:** a sick animal is lost income now and possibly a dead animal later. The vet is far, phones are
-  busy, advice from neighbours can be wrong, and notifiable diseases spread before anyone in the district knows.
-- **Why voice wins:**
-  1. Many farmers cannot comfortably type in their own script; everyone can describe a sick animal aloud.
-  2. Hands are busy and dirty with the animal; speaking is faster.
-  3. Symptoms are described in local words ("afara", "khurpaka"); voice keeps them, a form loses them.
-  4. Urgency: speaking takes seconds, a form takes minutes.
-  5. Trust: hearing a human-sounding voice in your own language feels like asking a person.
+### 3.4 User fit for voice (15%)
+
+- **User:** a small dairy farmer with 1 to 5 cows or buffaloes, goats or poultry, far from a vet clinic. Often a
+  woman, since women do much of the daily animal care. (Say "often", not a statistic.)
+- **Pain:** a sick animal is lost income now and possibly a dead animal later; the vet is far; neighbours'
+  advice can be wrong; notifiable diseases spread before the district knows.
+- **Why voice wins:** many cannot comfortably type in their own script; hands are busy with the animal;
+  local symptom words survive in voice and get lost in forms; speaking takes seconds; hearing your own
+  language feels like asking a person.
 
 ---
 
 ## 4. Round 2: the jury
 
-The jury are investors and founders (Nexus, PeakXV, Together Fund, Microsoft, Cars24, Scaler, The Product
-Folks). They think in **market, moat, go-to-market and risk**. Keep the demo to 90 seconds and spend the
-rest on the business.
+The jury are investors and founders. They think in **market, moat, go-to-market and risk**. The 2-minute pitch
+covers each in one slide; use the questions below to go deeper.
 
 ### 4.1 Problem and market opportunity (25%)
 
-**Numbers to use (check each one before the pitch, the sources are named):**
-- India has about **536 million livestock** (20th Livestock Census, 2019, Department of Animal Husbandry
-  and Dairying). *Verify the exact figure.*
-- India is the **world's largest milk producer** (DAHD Basic Animal Husbandry Statistics). *Verify the
-  latest year's tonnage before quoting it.*
-- Tens of millions of rural households keep livestock; dairy is a main source of cash income for small farmers.
-  *Find one official figure (DAHD or NDDB) and quote only that.*
-- The government already runs **1962**, a toll-free number for **Mobile Veterinary Units**, which shows the
-  need is recognised. *Verify how many units and states are live.*
-- Vets are few for the number of animals, especially in villages. *Find a sourced vets-to-animals ratio
-  (Veterinary Council of India or a parliamentary answer) before stating any number.*
+**Numbers we can source in the room** (from ICAR's "Animal Husbandry" note, which cites the original data):
+- **535.78 million livestock** in India (20th Livestock Census, 2019, DAHD), of which **192.49 million cattle**
+  and **109.85 million buffaloes**.
+- India is the **largest milk producer, about 24% of world milk** (FAOSTAT, 2021-22), **221 million tonnes**
+  in 2021-22.
+- The government already runs **1962**, a toll-free number for Mobile Veterinary Units: the need is recognised.
+  *Check how many units and states are live before quoting a number.*
 
-> Rule: **say no number we cannot source on the spot.** Investors forgive "we are validating this" but not
-> a wrong statistic.
-
-**Questions and answers**
+> Rule: **say no number we cannot source on the spot.** Never quote a vets-to-animals ratio unless you have the
+> source with you.
 
 | They ask | We answer |
 |---|---|
-| "Who exactly pays?" | Three options, test in the pilot: (1) **state animal husbandry departments / 1962 operators**, who need triage and outbreak data; (2) **dairy cooperatives and milk companies**, who lose milk when animals fall sick; (3) **livestock insurers**, who want early reporting and fewer claims. Farmers use it free. |
-| "How big is the market?" | Start with the bottom-up number: villages per district × farmers per village × price per farmer per year paid by the cooperative or state. Work this out once with a real cooperative's figures before the final. |
-| "Why now?" | Indian-language speech AI became good and cheap in the last two years (Sarvam, Bhashini, Gemini); smartphones and chat apps reached villages; the government is building livestock data systems (1962, animal ID). |
+| "Who exactly pays?" | Free for farmers. Test three payers in the pilot: (1) **state animal husbandry departments and 1962 operators**, for triage and outbreak data; (2) **dairy cooperatives and milk companies**, who lose milk when animals fall sick; (3) **livestock insurers**, who want early reporting. |
+| "How big is the market?" | Bottom-up: farmers per district × price per farmer per year paid by the cooperative or state. Work it out with one real cooperative's figures before the final. |
+| "Why now?" | Indian-language speech AI became good and cheap in the last two years (Sarvam, Bhashini, Gemini); smartphones and chat apps reached villages; the government is building livestock systems (1962, animal ID). |
 
 ### 4.2 Competitive edge and adoption potential (25%)
 
-**Who else is there (check their current status before the pitch):**
-- **1962 Mobile Veterinary Unit call centres:** human operators; we can be their front door (triage and
-  route), not their competitor.
-- **Government apps** (for example NDDB's e-GOPALA and the animal-ID / health-record systems): mostly
-  records and breeding services, text and forms.
-- **Agri advisory and marketplace apps** (for example DeHaat, AgroStar, Animall): crops or trading first,
-  with vet advice as a side service, mostly text or call-back.
+**Who else is there (check their current sites before the pitch):**
+- **1962 call centres:** human operators. We can be their front door (triage and routing), not their rival.
+- **Government apps** (for example NDDB's e-GOPALA): mostly records and breeding services, text and forms.
+- **Agri advisory and marketplace apps** (for example DeHaat, AgroStar, Animall): crops or trading first, vet
+  advice on the side, mostly text or call-back.
 - **Private tele-vet services:** a paid call with a vet, limited by vet time.
 
-**Our edge (the moat)**
-1. **Voice-native and app-optional:** the farmer just talks, in an app or a chat app she already has.
-2. **Triage, not just chat:** the farmer gets the facts read back, an urgency level and safe first aid,
-   and the vet gets a ready case. That saves vet time.
-3. **A vet in the loop:** the AI never replaces the vet, so vets and governments can adopt it.
-4. **Data network effect:** every case adds local words, symptoms and outcomes by district. Over time this
-   gives better triage and early outbreak signals that no one else has at village level.
-5. **Low cost per case:** cheap AI calls, no app install, and chat-app delivery.
-
-**Questions and answers**
+**Our edge:** voice-native and app-optional; triage with a ready case for the vet, not just chat; a vet in
+the loop, so vets and governments can adopt it; a data network effect (local words, symptoms and outcomes by
+district); low cost per case.
 
 | They ask | We answer |
 |---|---|
-| "What stops Google/Sarvam from doing this?" | "They sell the voice models; we own the farmer–vet workflow, the safety layer, the local data and the relationships with cooperatives and departments." |
-| "How do you get the first 1,000 farmers?" | "Through one vet clinic or cooperative: the vet tells farmers to scan the QR on the clinic wall and the milk collection centre. Pashu Sakhis (village animal-health workers) show farmers how." |
-| "Why would vets use it?" | "It saves them calls: they get the case with symptoms, location, the farmer's voice and urgency, and can answer by voice in seconds." |
-| "Why WhatsApp?" | "That is where farmers already are. We tested on Telegram because the WhatsApp API is paid; the same code runs on WhatsApp Business." |
+| "What stops Google or Sarvam from doing this?" | "They sell voice models; we own the farmer–vet workflow, the safety layer, the local data and the relationships with clinics and cooperatives." |
+| "How do you get the first 1,000 farmers?" | "Through one vet clinic and its milk collection centres: a QR poster on the wall. Each farmer's QR links their chat to their profile, so the vet sees the whole history." |
+| "Why would vets use it?" | "It saves calls: the case arrives with symptoms, photo, location, the farmer's voice and urgency, and they can answer by voice in seconds." |
+| "Why WhatsApp, and why Telegram now?" | "Farmers are on WhatsApp. Its API is paid, so we test on Telegram; the same code has a WhatsApp channel ready." |
 
 ### 4.3 Technical depth and relevance (25%)
 
-Answer with section 3.1 (build depth). Add:
-- **It works end to end today:** farmer app, Telegram bot, vet dashboard, district 3D view, check-ins.
-- **Safety by design:** code decides what the AI may do; fixed safety lines; no drugs or doses; a vet in
-  the loop; emergencies found even without AI.
-- **Built for India's conditions:** 9 languages, noisy audio, low-end phones (voice notes), chat-app
-  delivery, works without the app.
-- **Ready to swap providers:** speech-to-text has four providers; the AI can be Gemini or Claude; WhatsApp
-  and Telegram share one channel layer.
+Answer with section 3.1. Add: it works end to end today (app, Telegram bot, vet dashboard, district 3D view,
+check-ins, voice control); safety by design; built for India's conditions (9 languages, noisy audio, voice
+notes on low-end phones); ready to swap providers (four speech providers, backup keys, one channel layer for
+Telegram and WhatsApp).
 
 ### 4.4 Risks and challenges (25%)
 
-Name the risks before they do, and show what already handles each one.
-
 | Risk | What could go wrong | How we handle it (built / planned) |
 |---|---|---|
-| **Wrong medical advice** | A farmer acts on bad advice and the animal dies | **Built:** no drugs or doses, "likely" only, read-back before advice, fixed safety lines, vet sees every case, red cases go first. **Planned:** advice reviewed by vets in the pilot; a vet-approved first-aid library. |
-| **AI or speech service fails** | No answer in a village emergency | **Built:** fallback models, 4 speech providers, emergency words without AI, case always reaches the vet. |
-| **Misheard speech / dialects** | Wrong symptoms recorded | **Built:** noise cleaning, confidence check, read-back, glossary. **Planned:** grow the glossary with Pashu Sakhis per district. |
-| **Adoption** | Farmers do not trust a bot | Through vets and cooperatives they already trust; a human voice in their language; no install (scan and talk). |
-| **Cost at scale** | AI and voice costs per case | Cheap "lite" models, short replies (< 40 s of audio), chat apps instead of calls. Measure cost per case in the pilot. |
-| **WhatsApp cost / rules** | Business messages outside 24 h are paid and need templates | Replies within 24 h of the farmer's message are free service conversations; the 2-day check-in needs an approved template. *Check Meta's current pricing for India before quoting.* |
-| **Privacy and data** | Farmers' voices, locations and phone numbers | **Planned before any real pilot:** login and roles, consent at first message, data kept in India, paid AI keys whose data is not used for training. Be honest: **today there is no login.** |
-| **Regulation** | Advice could be seen as practising veterinary medicine | It triages and gives first aid only, and always sends the farmer to a registered vet; we will work with a state department. |
-| **Outbreak false alarms** | Panic or ignored alerts | The zone is a signal for the district official to check, not a public announcement; thresholds can be tuned. |
+| **Wrong medical advice** | A farmer acts on bad advice | **Built:** no drugs or doses, "likely" only, read-back before advice, fixed safety lines, vet sees every case. **Planned:** advice from official guides with sources shown, reviewed by vets in the pilot. |
+| **AI or speech service fails** | No answer in an emergency | **Built:** backup keys, fallback model, four speech providers, emergency words without AI, the case always reaches the vet. |
+| **Misheard speech or dialects** | Wrong symptoms | **Built:** noise cleaning, Indian-language speech-to-text first, confidence check, read-back, glossary. |
+| **Voice command misheard** | The app does the wrong thing | **Built:** says what it heard; "are you sure?" before anything that cannot be undone; a farmer can only open their own records. |
+| **Adoption** | Farmers do not trust a bot | Through vets and cooperatives they trust; a human voice in their language; no install. |
+| **Cost at scale** | AI and voice cost per case | "Lite" models, short replies, chat apps instead of calls. Measure cost per case in the pilot. |
+| **WhatsApp cost and rules** | Messages after 24 h are paid and need templates | Replies within 24 h are free service conversations; the 2-day check-in needs an approved template. *Check Meta's current India pricing before quoting.* |
+| **Privacy** | Farmers' voices, locations, phone numbers | **Planned before any real pilot:** login and roles, consent at first message, data kept in India, paid AI keys whose data is not used for training. Be honest: **today there is no login.** |
+| **Regulation** | Advice seen as practising veterinary medicine | Triage and first aid only, always pointing to a registered vet; work with a state department. |
+| **Outbreak false alarms** | Panic or ignored alerts | A signal for the district official to check, not a public announcement; thresholds can be tuned. |
+
+### 4.5 The hard challenges: buyers, busy vets, silent doctors, districts
+
+Expect these from investors. The strongest one is **"the vet is already busy, why would he sit on his
+phone?"** The honest answer: in our design he mostly does not have to, and in the pilot he should not be the
+first reader at all.
+
+#### Who could pay, apart from government
+
+| Buyer | What they get | Why they would pay | The catch |
+|---|---|---|---|
+| **Dairy cooperatives and private dairies** | Healthier herds, steadier milk at their collection centres, early warning of disease in their area | A sick or dry cow is milk they do not collect; many already employ field vets and pay for visits | **Strongest buyer.** They also give us distribution: the farmer visits the milk centre every day, so the QR poster goes there |
+| **Livestock insurers** | Early, timestamped reports with photo, voice and location; fewer surprise claims | Claims need proof; early care means fewer deaths | Slow to buy; they may want us to verify deaths, which is not our job |
+| **NGOs and CSR programmes** (for example groups running Pashu Sakhi programmes) | A tool for their village animal-health workers, plus impact data | They already fund livestock-livelihood projects | Grant money: good for a pilot, not a business |
+| **Feed and mineral companies** | Reach to farmers, anonymous data on what problems occur where | Marketing budget | **Conflict of interest.** Rule: sponsors never influence advice, and no farmer data is sold |
+| **Animal medicine companies** | Same | Same | **Avoid at the start.** We block medicine names on purpose; their money breaks that promise |
+| **Banks and microfinance doing cattle loans** | A healthier, tracked animal behind the loan | Loan risk | A later idea, not a pilot buyer |
+| **Private vets and vet clinics** | Paid visits: ready cases nearby | More patients, less phone time per case | They may want the farmer's number; fine only if the farmer agrees |
+
+**One line:** "Free for farmers. First payer: dairy cooperatives, because a sick cow is lost milk for them and
+their milk centre is our distribution. Then insurers and CSR programmes. We will not take money from medicine
+sellers: neutral advice is the product."
+
+> Check each company's current programmes before naming one on stage. "A dairy cooperative like the one in
+> your district" is safer than a name.
+
+#### "The vet is busy. Why would he sit on his phone?"
+
+1. **The vet is not in the critical path.** The farmer gets first aid and an urgency level from PashuVaani at
+   once, without the vet. Green (home care) cases need nothing from him.
+2. **It replaces calls he already gets.** Today farmers phone him at any hour with "my cow is not well" and no
+   details. With PashuVaani he sees a list sorted by urgency, with symptoms, photo, location and the farmer's
+   voice, and replies by voice in seconds. Less phone time, not more.
+3. **The first reader should not be the vet.** In the pilot the queue goes to a **paravet, livestock
+   inspector, Pashu Sakhi or 1962 operator**, who handles routine cases and passes only red and doubtful
+   yellow cases to the vet. That is how the field already works; we make it faster. *(Today the app sends cases
+   straight to one doctor: routing through a paravet first is the pilot plan, not built yet.)*
+4. **What is in it for him.** Government vet: the case record is written for him, and red cases reach him
+   before they become deaths he is blamed for. Cooperative or private vet: cases become paid visits.
+
+**Trade-off to admit:** if no vet engages, PashuVaani is "safe first aid plus call 1962". That still helps,
+but it is half the product. So the pilot starts with **one vet who wants it**, not a top-down order.
+
+#### "What if the doctor does not respond?"
+
+**What the app does today:** the farmer already has the advice; red cases are told to call 1962 at once. After
+2 days PashuVaani checks in by itself; if the farmer says "worse", the case is flagged "Call the farmer" on the
+vet's dashboard.
+
+**What it does not do yet** (say it honestly): no reminder to the vet, no hand-over to another vet, and no
+message telling the farmer "the doctor has not seen it yet". The plan:
+- A **time limit per urgency**, for example red 15 minutes and yellow 4 hours (to agree with the vets).
+- When it runs out: remind the vet, then pass the case to the next-nearest vet or the 1962 operator.
+- Tell the farmer the truth: "The doctor has not seen this yet. If she gets worse, call 1962 now."
+- Show response times on a dashboard the district office also sees.
+
+**One line:** "The farmer never waits on the vet for first aid. For the vet's part we add a time limit, a
+hand-over to the next vet or 1962, and an honest message to the farmer."
+
+#### The district official
+
+| Challenge | Answer |
+|---|---|
+| **False alarms**: three farmers saying "blisters" is not confirmed foot-and-mouth disease | The zone is a signal to send someone to take samples, not a declaration. The value is days of warning, not a diagnosis |
+| **Only app users are counted**: quiet areas may just be areas without users | True. The map shows "reports from PashuVaani users", not how common the disease is. Coverage grows with users |
+| **Officials may not want outbreaks on record** | Real risk. Show the signal to the disease-control team whose job is to act, and frame it as "caught early" |
+| **Will they open a dashboard?** | Probably not every day. Send the alert to them (SMS or WhatsApp) instead of waiting for them to look |
+
+#### Where it works, and where it will not
+
+**Works best:** dairy clusters with a cooperative milk centre (a daily meeting point, a payer, field vets);
+farmers with a basic smartphone who speak Tamil or Hindi; common, recognisable problems (bloat, foot-and-mouth,
+lumpy skin, mastitis, calving trouble, wounds, poisoning); places with some vet or paravet network.
+
+**Will not work well, and we say so:**
+- **Feature phones or no smartphone**, often the oldest and poorest farmers. A missed-call phone line is on the
+  roadmap; until then they are not covered.
+- **No mobile data.** Voice notes need some network; nothing works fully offline.
+- **No vet in reach at all.** Then it is first aid only.
+- **Problems that need a hands-on exam** (lameness, internal or fertility problems): a voice note and a photo
+  are not enough, so these go to the vet.
+- **Farmers who want a medicine name.** We refuse, they go to the drug shop, and we may lose them. This is the
+  biggest product trade-off.
+- **Large commercial farms**: they have their own vets.
+- **Telegram**: farmers do not really use it. It is our test channel; real use needs WhatsApp, which costs money.
+
+#### The core trade-offs
+
+| We chose | We give up | Why it is right for now |
+|---|---|---|
+| No medicine names or doses | The farmer's first wish | Safety and the law: a vet must prescribe |
+| At most 2 questions | Diagnostic detail | Farmers drop off; the vet gets the rest |
+| A vet in the loop | Scale (vets are few) | Trust and adoption; paravets take the routine cases |
+| Free for farmers | Direct revenue | Adoption; payers are dairies, insurers and programmes |
+| WhatsApp in production | Cost per message | That is where farmers are |
+| AI triage | Some wrong urgency calls | Safety checks, read-back, the vet sees every case, the day-2 check-in catches misses |
+| Collecting voice, photo and location | Privacy risk | Needed for care; consent, data kept in India, no selling (not built yet: no login today) |
+
+#### Five hard questions, short answers
+
+| They ask | We answer |
+|---|---|
+| "Isn't this replacing vets?" | "No. It triages so vets see the right animal first. Every case goes to a vet." |
+| "Who is liable if a cow dies?" | "We give first aid only, never a prescription, and always point to a registered vet. In the pilot, vets review the advice rules." |
+| "Why would a busy vet use this?" | "It replaces calls he already gets with ready cases, and routine ones are handled by a paravet." |
+| "What if nobody answers the farmer?" | "First aid is instant. Red cases go to 1962 immediately. The vet's part gets a time limit and a hand-over: next on our list." |
+| "Who pays?" | "Dairy cooperatives first: a sick cow is lost milk for them, and their milk centre is our distribution." |
 
 ---
 
 ## 5. Answers we must not give
 
-- Do **not** say "every service has a backup, so it never fails". Say "the case always reaches a vet, even
-  when the AI fails".
-- Do **not** say the AI "switches to Claude automatically" if Gemini fails. It does not: Claude is used only
-  when no Gemini key is set. (The current pitch deck says this; fix slide 5.)
-- Do **not** say "call 1962 is always added". It is added for red cases, and for yellow cases when the vet
-  has no phone number saved.
+- Do **not** say "every service has a backup, so it never fails". Say "the case always reaches a vet, even when
+  the AI fails".
+- Do **not** say the app "switches to Claude automatically". Claude is used only when no Gemini key is set.
+  (The new deck no longer says this.)
+- Do **not** say "call 1962 is always added". It is added for red cases, and for yellow cases when the vet has no
+  phone number saved.
+- Do **not** say the advice "comes from government guidelines" or "uses RAG" until that retrieval is built and
+  tested. Today say "we have collected the guides; the advice will be pulled from them next".
+- Do **not** call it a wake word or "always listening". It is "tap once, then talk".
+- Do **not** quote a reply time we have not measured. The fix should bring a Telegram voice reply to about 6–8
+  seconds; time it on the real phone and quote that.
 - Do **not** claim pilots, partners, users or vet approval we do not have. Say "next step".
-- Do **not** quote market numbers that you cannot source in the room.
-- WhatsApp: say "built for WhatsApp, tested live on Telegram". The WhatsApp code is written and unit-tested
-  but has not been run against Meta's servers.
+- WhatsApp: "built for WhatsApp, tested live on Telegram". The WhatsApp code is unit-tested, not run against Meta.
+- Translations were made by AI and checked by script, not by native speakers.
 
 ---
 
-## 6. How to improve the product for these scores
-
-Ordered by **points gained per hour of work**. ✅ = done in this round of work.
+## 6. What to improve next
 
 ### Round 1 (mentors)
 
 | # | Improvement | Helps | Effort | Status |
 |---|---|---|---|---|
-| 1 | Telegram chat channel with a QR code (WhatsApp code ready) | Voice-first, user fit, adoption | Medium | ✅ |
-| 2 | Emergency words found without AI (red + 1962) | Build depth, reliability | Small | ✅ |
-| 3 | Paid / fresh AI keys and Sarvam credits for the demo | Reliability | Tiny | To do (you) |
-| 4 | A **"Why this advice" panel** for the vet: which rules fired, which glossary words were found, which safety checks passed | Build depth (makes the hidden logic visible) | Small | Suggested next |
-| 5 | **Offline first-aid cards**: vet-written first-aid text for the 10 most common problems, used when the AI is down instead of only "a vet will call" | Build depth, reliability | Medium | Suggested |
-| 6 | A **reliability page** in the app: last 50 cases, AI time per reply, fallbacks used, red cases and vet response time | Build depth, reliability | Small | Suggested |
-| 7 | Show "via Telegram / WhatsApp" on the vet's case, and a QR poster to print for clinics | Voice-first, adoption | Small | Suggested |
-| 8 | Grow the glossary to Tamil/Telugu/Kannada dialect words with a Pashu Sakhi | Build depth, user fit | Medium | Suggested |
+| 1 | Telegram channel with a per-farmer QR code, language choice, spoken welcome | Voice-first, user fit | Medium | ✅ |
+| 2 | Emergency words found without AI | Build depth, reliability | Small | ✅ |
+| 3 | Backup API keys with automatic switching | Reliability | Small | ✅ code; **fill in the keys** |
+| 4 | Voice control of the whole app | Voice-first, build depth | Medium | ✅ (test with a real mic) |
+| 5 | Photo before the summary | Build depth, user fit | Small | ✅ |
+| 6 | Advice pulled from the 12 official guides, with the source shown to the vet | Build depth, risks | Medium | In progress (guides downloaded) |
+| 7 | A "why this advice" panel for the vet: rules fired, glossary words found, checks passed | Build depth | Small | Suggested |
+| 8 | A reliability page: AI time per reply, fallbacks used, keys switched | Reliability | Small | Suggested |
+| 9 | **Time limit for the vet**: remind, then hand red/yellow cases to the next vet or 1962, and tell the farmer honestly | Risks, adoption | Small | Suggested, high value |
+| 10 | **Paravet queue**: a paravet or 1962 operator reads cases first, the vet gets only red and doubtful ones | Adoption | Medium | Suggested |
+| 11 | **Outbreak alert sent** to the district official (SMS / WhatsApp), not only shown on the map | Adoption | Small | Suggested |
 
 ### Round 2 (jury)
 
 | # | Improvement | Helps | Effort |
 |---|---|---|---|
-| 1 | Talk to **one real vet and one dairy cooperative** this week; get one quote and one letter of interest | Market, adoption, risks | Small, highest value |
-| 2 | Source every number in section 4.1 and put the sources on the slide | Market | Small |
-| 3 | A **cost per case** figure from real runs (AI + speech + chat) | Market, risks | Small |
-| 4 | A one-slide **competition table** (section 4.2), checked against each competitor's current site | Edge | Small |
-| 5 | A one-slide **risk table** (section 4.4) | Risks | Small |
-| 6 | Fix the pitch deck claims listed in section 5, and add a team slide | All | Small |
-| 7 | A short **pilot plan**: one district, one vet clinic, 3 months, what we measure (cases, red cases caught, vet time saved, day-2 outcomes) | Adoption | Small |
-| 8 | Login, consent and data-in-India plan before any real farmer data | Risks | Medium |
+| 1 | Talk to **one real vet and one dairy cooperative**; get one quote and one letter of interest | Market, adoption | Small, highest value |
+| 2 | A **cost per case** figure from real runs | Market, risks | Small |
+| 3 | Check each competitor's current site | Edge | Small |
+| 4 | A team slide, if the format allows | All | Small |
+| 5 | Login, consent and data-in-India plan | Risks | Medium |
 
 ---
 
-## 7. The demo script (3 minutes)
+## 7. The 2-minute pitch script
 
-1. **(20 s) The problem**, one sentence, then the 60-second story's first two lines.
-2. **(40 s) The farmer, no app:** scan the QR on screen with a phone, send a Tamil voice note
-   "my cow is not eating and has blisters in the mouth". Show the follow-up question arriving as a voice note.
-   Answer it, get the read-back, say "yes", get the advice (yellow, FMD likely, isolate, see a vet).
-3. **(30 s) The vet:** the case is on the dashboard with the voice note and English translation. Reply
-   by voice in English; the phone receives it in Tamil.
-4. **(30 s) The fallback:** AI off, "my cow is bloated and cannot stand" → red, call 1962, top of the vet list.
-5. **(30 s) The district:** 3D view, fly to the outbreak zone (3 FMD cases within 10 km).
-6. **(30 s) The ask:** pilot with one district / cooperative; what we need.
+Six slides, about 20 seconds each. Rehearse with a timer; cut words, not slides.
+
+| Time | Slide | Say |
+|---|---|---|
+| 0:00–0:10 | 1 · Title | "PashuVaani is a vet helpline you just talk to. A farmer speaks about a sick animal in their own language; we ask, advise by voice, and hand the case to a government vet." |
+| 0:10–0:30 | 2 · Problem | "India has 536 million livestock and makes a quarter of the world's milk. But when a small farmer's cow falls sick, the vet is far, she can't type in her script, and a wrong guess costs months of income." |
+| 0:30–1:00 | 3 · Solution | "She scans one QR code and picks Tamil. She sends a voice note. PashuVaani asks two questions, asks for a photo, reads the facts back, and answers by voice: how urgent, safe first aid, call 1962 if it's an emergency. The vet sees it in English, replies by voice, and she hears it in Tamil. And the whole app can be driven by voice." *(If allowed: play a 10-second clip of the Telegram voice reply here.)* |
+| 1:00–1:25 | 4 · Built beyond the AI | "The AI is one step. Our code decides each step, blocks medicine names and doses, and catches emergencies even with the AI switched off. Backup keys and four speech providers keep it up. 80 automated tests." |
+| 1:25–1:45 | 5 · Edge and spread | "Others offer forms or a paid call. We give voice triage in a chat app farmers already use, with the vet in the loop. Free for farmers; paid by state departments and dairy cooperatives; spread by a QR poster in the vet clinic." |
+| 1:45–2:00 | 6 · Ask | "We want to pilot in Kanchipuram with one vet hospital, with advice grounded in official guidelines and reviewed by vets. We need a district or cooperative partner. Thank you." |
+
+**If the format allows a live demo instead of slide 3:** scan → Tamil → voice note "my cow is not eating
+and has blisters in the mouth" → follow-up arrives as voice → vet dashboard shows it in English. Keep the
+Telegram chat already open; do not rely on the room's Wi-Fi.
 
 ---
 
 ## 8. Quick reference: what is true today
 
-- 9 languages for the farmer (Hindi, Bhojpuri, Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English).
-- Channels: PashuVaani app; Telegram (needs a bot token in `.env`); WhatsApp code ready (needs Meta setup).
-- AI: Gemini Flash-Lite, Gemini Flash as backup model; Claude only if no Gemini key.
-- Speech: Sarvam (speech-to-text and voices), Gemini, Bhashini, Whisper; phone transcript as last resort.
-- Safety: drug and dose word lists, certainty words, fixed safety lines, max 2 follow-ups, read-back
-  required, emergency words without AI.
-- Outbreak alert: 3+ cases, same reportable disease, within 10 km, within 7 days.
-- Check-in: 2 days after advice.
-- Tests: 50 automated tests.
-- **Not done yet:** login, consent screen, vet review of the advice, real users, sourced market numbers,
-  WhatsApp run against Meta's servers.
+- 9 languages in the app (Hindi, Bhojpuri, Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English); Telegram's
+  first screen offers Tamil and Hindi.
+- Channels: the app; Telegram (@pashuvaani_whatsapp_bot, long polling); WhatsApp code ready (needs Meta setup).
+- AI: Gemini Flash-Lite, Gemini Flash as backup model, up to 3 Gemini keys; Claude only if no Gemini key.
+- Speech: Sarvam first (up to 3 keys), then Gemini, Bhashini, Whisper; phone transcript as last resort.
+- Safety: drug and dose word lists, certainty words, fixed safety lines, max 2 follow-ups, photo request (not
+  in emergencies), read-back required, emergency words without AI.
+- Voice control: one tap, listens again after each answer, stops on "stop" or two silences; quick commands in
+  English, Hindi and Tamil without the AI; "are you sure?" before closing a case.
+- Outbreak alert: 3+ cases, same reportable disease, within 10 km, within 7 days. Check-in: 2 days after advice.
+- Official guides collected (in `guidelines/`): NDDB handbook, home-remedy brochure and cow comfort manual;
+  the national foot-and-mouth and brucellosis guidelines; FAO small-scale dairy manual (vols 3–5) and lumpy skin
+  manual; WOAH lumpy skin poster; ICRISAT dairy practices; CBSE/NDRI dairy animal management.
+- Tests: 80 automated tests.
+- **Not done yet:** login, consent screen, vet review of the advice, advice retrieval from the guides, real
+  users, a live microphone test of voice control, WhatsApp against Meta's servers, a time limit and hand-over
+  when the vet does not answer, a paravet queue, outbreak alerts sent to the district.
