@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from . import config, conversation, db, languages
+from . import config, conversation, db, doctors, languages, officials
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
@@ -62,13 +62,19 @@ def link_code(farmer_id: int) -> str:
 LANG_CHOICES = [("ta", "தமிழ்"), ("hi", "हिन्दी")]
 
 
+# buttons on a doctor's or an official's cards: accept, pass, read the chat, hear the farmer, "I am calling"
+STAFF_BUTTONS = ("acc:", "pass:", "chat:", "hear:", "call:")
+
+
 def parse(update: dict[str, Any]) -> dict[str, Any] | None:
     """Turn a Telegram update into {kind, channel_id, ext_id, name, file_id?, text?, lat?, lon?, phone?, lang?}.
     Only one-to-one chats count: one chat is one farmer."""
     cb = update.get("callback_query")
     if cb:   # the farmer tapped a button: a language, or "Show as text" under a voice reply
         chat = (cb.get("message") or {}).get("chat") or {}
-        kind = "set_lang" if str(cb.get("data", "")).startswith("lang:") else "show_text"
+        data = str(cb.get("data", ""))
+        kind = ("set_lang" if data.startswith("lang:") else
+                "doctor_cb" if data.startswith(STAFF_BUTTONS) else "show_text")
         return {"kind": kind, "channel_id": f"{PREFIX}{chat.get('id')}", "callback_id": cb.get("id"),
                 "data": cb.get("data", ""), "reply_to": (cb.get("message") or {}).get("message_id"),
                 "ext_id": f"{PREFIX}cb:{cb.get('id')}", "name": None, "lang": None, "text": None}
@@ -98,8 +104,12 @@ def parse(update: dict[str, Any]) -> dict[str, Any] | None:
     elif "text" in msg:
         cmd = msg["text"].strip().lower()
         if cmd.startswith("/start"):
-            arg = msg["text"].strip().split(maxsplit=1)[1:]   # /start p<code> from a farmer's own QR code
-            out.update(kind="start", text=None, start_code=arg[0][1:] if arg and arg[0].startswith("p") else None)
+            # /start p<code> from a farmer's own QR code, /start d<code> from a doctor's
+            arg = msg["text"].strip().split(maxsplit=1)[1:]
+            out.update(kind="start", text=None,
+                       start_code=arg[0][1:] if arg and arg[0].startswith("p") else None,
+                       doctor_code=arg[0][1:] if arg and arg[0].startswith("d") else None,
+                       official_code=arg[0][1:] if arg and arg[0].startswith("o") else None)
         elif cmd.startswith("/text"):
             out.update(kind="last_text", text=None)   # "send me the last answer in writing"
         else:
@@ -228,6 +238,33 @@ class TelegramChannel:
         if not p:
             return
         cid = p["channel_id"]
+        # a doctor's chat (linked by the QR code in their Doctor tab) never becomes a farmer
+        try:
+            if p["kind"] == "start" and p.get("doctor_code"):
+                vet = doctors.link(cid, p["doctor_code"])
+                if vet:
+                    await doctors.handle(vet, p)
+                    return
+            if p["kind"] == "start" and p.get("official_code"):
+                off = officials.link(cid, p["official_code"])
+                if off:
+                    await officials.handle(off, p)
+                    return
+            if p["kind"] == "start" and p.get("start_code"):
+                doctors.unlink_chat(cid)   # this phone scanned a farmer's QR code: it is a farmer now
+            off = officials.official_for_chat(cid)
+            if off:
+                await officials.handle(off, p)
+                return
+            vet = doctors.doctor_for_chat(cid)
+            if vet:
+                await doctors.handle(vet, p)
+                return
+        except Exception:
+            log.exception("doctor update failed for %s", cid)
+            return
+        if p["kind"] == "doctor_cb":   # an old offer button in a chat that is no longer a doctor's
+            return
         if p["kind"] in ("show_text", "last_text"):
             try:
                 await self.show_text(p)

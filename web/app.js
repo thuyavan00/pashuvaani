@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=79`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=81`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
@@ -1144,8 +1144,32 @@ function doctorNav(d, active) {
       { key: "cases", href: `${base}/cases`, icon: "clipboard", label: t("My cases") },
       { key: "attention", href: `${base}/cases?needs_human=1`, icon: "phone", label: t("Call back"), count: d.stats.needs_human },
       { key: "map", href: `${base}/map`, icon: "map", label: t("My area map") },
+      { key: "telegram", href: `${base}/telegram`, icon: "phone", label: t("Cases on Telegram") },
     ],
   };
+}
+
+async function renderDoctorTelegram(vid) {
+  const [d, tg] = await Promise.all([api(`/api/doctors/${vid}`), api(`/api/doctors/${vid}/telegram`)]);
+  screen = { view: "cases", vet_id: d.id };
+  const body = !tg.enabled
+    ? `<p class="note">${esc(t("Telegram chat is not connected yet: add TELEGRAM_BOT_TOKEN to .env and restart."))}</p>`
+    : `<section class="chat-apps">
+        <div class="ca-text">
+          <h2>${esc(t("New cases come to your phone"))}</h2>
+          <p>${esc(t("Scan this code with your phone camera and tap Start. When a farmer reports a sick animal, every doctor gets a short summary. The first doctor to tap Accept takes the case; it is open for {n} minutes.", { n: tg.offer_minutes }))}</p>
+          <p>${esc(t("After you accept, send a voice note or text in any language. The farmer hears it as a voice note in their own language. Ask any time: \"any cases available?\""))}</p>
+          <p class="ca-status ${tg.linked ? "on" : ""}">${tg.linked ? "✅ " + esc(t("Your Telegram is connected")) : esc(t("Not connected yet"))}</p>
+          ${tg.linked_doctors.length ? `<p class="small muted">${esc(t("Doctors receiving cases: {names}", { names: tg.linked_doctors.join(", ") }))}</p>` : ""}
+        </div>
+        <div class="ca-codes"><a class="ca-code" href="${esc(tg.link)}" target="_blank" rel="noopener">
+          <img src="/api/doctors/${d.id}/telegram/qr.svg" alt="${esc(t("QR code to get cases on Telegram"))}" width="200" height="200">
+          <b>Telegram</b><span>@${esc(tg.username)}</span>
+        </a></div>
+      </section>`;
+  shell({ ...doctorNav(d, "telegram"),
+    main: `<div class="page-title"><div><h1>${esc(t("Cases on Telegram"))}</h1>
+      <div class="sub">${esc(t("Accept cases and answer farmers from your phone, like a delivery app."))}</div></div></div>${body}` });
 }
 
 async function renderDoctorHome(vid) {
@@ -1476,7 +1500,7 @@ async function renderDistrictHome(params) {
   drawList();
 
   try {
-    const { mountDistrict } = await import("/static/district3d.js?v=79");
+    const { mountDistrict } = await import("/static/district3d.js?v=81");
     if (!document.body.contains(box)) return;          // the user moved on while it loaded
     box.innerHTML = "";
     districtScene = await mountDistrict(box, v, {
@@ -1502,8 +1526,31 @@ function districtNav(active, alerts) {
       { key: "cases", href: "#/district/cases", icon: "clipboard", label: t("Cases") },
       { key: "outbreaks", href: "#/district?focus=alerts", icon: "alert", label: t("Outbreaks"),
         count: Array.isArray(alerts) ? alerts.length : alerts },
+      { key: "telegram", href: "#/district/telegram", icon: "phone", label: t("Emergencies on Telegram") },
     ],
   };
+}
+
+async function renderDistrictTelegram() {
+  const [tg, alerts] = await Promise.all([api("/api/officials/telegram"), api("/api/alerts")]);
+  screen = { view: "cases" };
+  const body = !tg.enabled
+    ? `<p class="note">${esc(t("Telegram chat is not connected yet: add TELEGRAM_BOT_TOKEN to .env and restart."))}</p>`
+    : `<section class="chat-apps">
+        <div class="ca-text">
+          <h2>${esc(t("Every emergency reaches your phone at once"))}</h2>
+          <p>${esc(t("Scan this code with your phone camera and tap Start. When a farmer reports an emergency, PashuVaani does not wait for the farmer to confirm: you get the case straight away with the farmer's phone number and location. The farmer is told to call 1962 and that help is coming."))}</p>
+          <p>${esc(t("Tap \"I am calling the farmer\" when you take it. The farmer is told who is calling, and the other officials see that you have it. The doctors get the same case at the same time."))}</p>
+          <p class="ca-status ${tg.linked ? "on" : ""}">${tg.linked ? "✅ " + esc(t("Your Telegram is connected")) : esc(t("Not connected yet"))}</p>
+        </div>
+        <div class="ca-codes"><a class="ca-code" href="${esc(tg.link)}" target="_blank" rel="noopener">
+          <img src="/api/officials/telegram/qr.svg" alt="${esc(t("QR code to get emergencies on Telegram"))}" width="200" height="200">
+          <b>Telegram</b><span>@${esc(tg.username)}</span>
+        </a></div>
+      </section>`;
+  shell({ ...districtNav("telegram", alerts),
+    main: `<div class="page-title"><div><h1>${esc(t("Emergencies on Telegram"))}</h1>
+      <div class="sub">${esc(t("For the district veterinary officer or the 1962 desk."))}</div></div></div>${body}` });
 }
 
 async function renderDistrictCases(params) {
@@ -1557,6 +1604,7 @@ async function route() {
       const vid = Number(p[1]);
       const base = `#/doctor/${vid}`;
       if (p[2] === "cases") await renderDoctorCases(vid, params);
+      else if (p[2] === "telegram") await renderDoctorTelegram(vid);
       else if (p[2] === "case" || p[2] === "farmer" || p[2] === "map" || p[2] === "animal") {
         const d = await api(`/api/doctors/${vid}`);
         if (p[2] === "case") await renderCase(p[3], { role: "doctor", vetId: vid, base, navData: doctorNav(d, "cases"), backHref: `${base}/cases`, backLabel: t("My cases") });
@@ -1567,6 +1615,7 @@ async function route() {
     } else if (p[0] === "district") {
       const alerts = p[1] ? await api("/api/alerts") : null;
       if (p[1] === "cases") await renderDistrictCases(params);
+      else if (p[1] === "telegram") await renderDistrictTelegram();
       else if (p[1] === "case") await renderCase(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts), backHref: "javascript:history.back()", backLabel: t("Back") });
       else if (p[1] === "farmer") await renderStaffFarmer(p[2], "#/district", districtNav("cases", alerts), null);
       else if (p[1] === "animal") await renderAnimal(p[2], { role: "district", base: "#/district", navData: districtNav("cases", alerts) });

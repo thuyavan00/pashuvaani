@@ -224,4 +224,6 @@ def test_no_photo_request_in_an_emergency(monkeypatch):
     monkeypatch.setattr(agent, "run_turn", FakeAgent([turn(language="en", action="confirm_facts", urgency="red", reply_text="Bloated, cannot stand. Right?")]))
     ch = RecordingChannel()
     asyncio.run(conversation.handle(msg("my cow is bloated and cannot stand", cid="app:naveen"), ch))
-    assert ch.sent[-1]["text"].startswith("Bloated")
+    # no photo request and no read-back: an emergency goes to the officer and the doctors at once
+    assert "emergency" in ch.sent[-1]["text"] and "1962" in ch.sent[-1]["text"]
+    assert not any("photo" in m["text"].lower() for m in ch.sent)

@@ -166,10 +166,10 @@ async def _whisper_stt(wav: Path, duration: float, client: httpx.AsyncClient) ->
     return Transcription(text, languages.normalize(body.get("language")), round(conf, 2), "whisper", duration)
 
 
-async def transcribe(src: Path, lang_hint: str | None = None) -> Transcription:
+async def transcribe(src: Path, lang_hint: str | None = None, min_seconds: float | None = None) -> Transcription:
     """Denoise, then transcribe with the first provider that works."""
     duration = await audio.duration_seconds(src)
-    if duration and duration < config.MIN_AUDIO_SECONDS:
+    if duration and duration < (config.MIN_AUDIO_SECONDS if min_seconds is None else min_seconds):
         return Transcription("", languages.normalize(lang_hint), 0.0, "too_short", duration)
     if await audio.is_silent(src):
         return Transcription("", languages.normalize(lang_hint), 0.0, "silent", duration)

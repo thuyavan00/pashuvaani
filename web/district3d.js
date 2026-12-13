@@ -13,9 +13,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { URGENCY, RANK, rng, hash, mat, mesh, hut, clinic, person, homestead } from "/static/models3d.js?v=79";
-import { makeTextures } from "/static/textures3d.js?v=79";
-import { planDistrict, audit, SIZES } from "/static/layout3d.js?v=79";
+import { URGENCY, RANK, rng, hash, mat, mesh, hut, clinic, person, homestead } from "/static/models3d.js?v=81";
+import { makeTextures } from "/static/textures3d.js?v=81";
+import { planDistrict, audit, SIZES } from "/static/layout3d.js?v=81";
 
 const M = 1 / 25;              // scene units per metre on the ground
 const MODEL = 1.5;             // scene units per model metre

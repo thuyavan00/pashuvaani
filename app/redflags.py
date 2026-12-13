@@ -68,6 +68,16 @@ _PATTERNS: dict[str, list[str]] = {
         rf"(?:రక్తం|నెత్తురు)\s+{_1}(?:వస్త|కారు|పోతో)", r"రక్తస్రావ", rf"রক্ত\s+{_1}(?:পড়ছে|বের\s|বেরো|ঝর|আসছে)", r"রক্তক্ষরণ",
         rf"ରକ୍ତ\s+{_1}(?:ବାହାର|ବହୁ|ପଡ଼ୁ|ଆସୁ)", r"ରକ୍ତସ୍ରାବ",
     ],
+    # blood from the nose or mouth: a classic sign of anthrax or haemorrhagic septicaemia, never "a little scratch"
+    "bleeding from nose or mouth": [
+        r"\bnose\s?bleed\w*", r"\b(?:bleed\w*|blood\w*)\s+(?:\w+\s+){0,4}(?:nose|nostrils?|mouth)\b",
+        r"\b(?:nose|nostrils?|mouth)\s+(?:\w+\s+){0,2}(?:bleed\w*|blood\w*)\b",
+        r"\b(?:naak|muh|munh|mooh)\s+(?:\w+\s+){0,2}kho+n\b",
+        rf"(?:नाक|मुँह|मुंह|तोंड)\S*\s+{_2}(?:खून|रक्त|रगत)", rf"(?:खून|रक्त|रगत)\s+{_2}(?:नाक|मुँह|मुंह|तोंड)",
+        rf"(?:மூக்கு|மூக்கில்|மூக்கிலிருந்து|வாய்|வாயில்|வாயிலிருந்து)\S*\s+{_2}(?:ரத்த|இரத்த)",
+        rf"(?:ಮೂಗು|ಮೂಗಿನ|ಬಾಯಿ)\S*\s+{_2}ರಕ್ತ", rf"(?:ముక్కు|నోటి|నోరు)\S*\s+{_2}(?:రక్త|నెత్తురు)",
+        rf"(?:নাক|মুখ)\S*\s+{_2}রক্ত", rf"(?:ନାକ|ପାଟି)\S*\s+{_2}ରକ୍ତ",
+    ],
     "difficult birth": [
         r"\b(?:calf|kid|baby|lamb)\s+(?:(?!not\s+stuck)\w+\s+){0,2}(?:stuck|not\s+coming\s+out)\b", r"\bdifficult\s+(?:birth|calving|delivery|labou?r)\b",
         r"\b(?:cannot|can'?t|unable\s+to)\s+(?:deliver|give\s+birth|calve)\b",
@@ -102,7 +112,8 @@ RED_FLAGS = {sign: compile_any(ps) for sign, ps in _PATTERNS.items()}
 
 # Always an emergency, whatever the AI thinks. The other signs can be mild (a little blood from a scratch), so
 # with a working AI they only rule out "green"; without one they count as red.
-ALWAYS_RED = {"cannot stand", "breathing trouble", "difficult birth", "poisoning", "convulsions", "snake bite"}
+ALWAYS_RED = {"cannot stand", "breathing trouble", "difficult birth", "poisoning", "convulsions", "snake bite",
+              "bleeding from nose or mouth"}
 
 # "there is no bleeding", "not bloated": the sign is being denied
 _DENIED_BEFORE = re.compile(r"\b(?:no|not|without|never|isn'?t)\s+(?:(?:any|very|more|really|a)\s+)?$", re.IGNORECASE)

@@ -113,11 +113,13 @@ def test_busy_flag_for_the_doctor_clears_when_the_ai_is_back(monkeypatch):
 
 # 5. the AI may not rate an emergency too low
 def test_the_ai_cannot_call_an_emergency_green(monkeypatch):
+    # bleeding sets a floor of yellow: the AI's "green" is rejected. (A red sign never gets this far: it goes
+    # straight to the officer and the doctors, see test_an_emergency_goes_to_the_officer_without_a_read_back.)
     advise = dict(action="give_advice", language="en", farmer_confirmed="yes", transcript_en="Yes", reply_text="Watch her at home.")
-    _, case, fake = talk(monkeypatch, [turn(action="confirm_facts", language="en", reply_text="She cannot stand. Right?"),
-                                       turn(urgency="green", **advise), turn(urgency="red", **advise)],
-                         ["my cow cannot stand up", "yes"])
-    assert "at least red" in fake.contexts[-1]["correction"] and case["urgency"] == "red" and case["status"] == "advised"
+    _, case, fake = talk(monkeypatch, [turn(action="confirm_facts", language="en", reply_text="She is bleeding. Right?"),
+                                       turn(urgency="green", **advise), turn(urgency="yellow", **advise)],
+                         ["my cow is bleeding from a cut on her leg", "yes"])
+    assert "at least yellow" in fake.contexts[-1]["correction"] and case["urgency"] == "yellow" and case["status"] == "advised"
 
 
 def test_a_corrected_mishearing_is_not_held_against_the_farmer(monkeypatch):
@@ -153,10 +155,11 @@ def test_no_advice_until_the_farmer_really_says_yes(monkeypatch):
 
 
 # 7. the doctor sees an emergency before the farmer confirms it
-def test_an_emergency_is_red_for_the_doctor_before_the_yes(monkeypatch):
+def test_an_emergency_goes_to_the_officer_without_a_read_back(monkeypatch):
+    # "my cow cannot get up": no "is this right?" first. Red, handed to the officer and doctors, 1962 now.
     sent, case, _ = talk(monkeypatch, [turn(action="confirm_facts", language="kn", reply_text="ಇದು ಸರಿಯೇ?")], ["ನನ್ನ ಹಸು ಎದ್ದೇಳುತ್ತಿಲ್ಲ"])
-    assert case["status"] == "confirming" and case["urgency"] == "red"
-    assert "1962" in sent[-1]
+    assert case["status"] == "escalated" and case["urgency"] == "red" and case["needs_human"]
+    assert "1962" in sent[-1] and "ಇದು ಸರಿಯೇ?" not in sent[-1]
 
 
 # 8. the reply follows the language being spoken

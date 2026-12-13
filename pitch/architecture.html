@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PashuVaani: architecture</title>
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 720px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; background: #fbfbfe; }
+  svg { display: block; }
+  .t { font-size: 14px; font-weight: 700; fill: #1d2430; text-anchor: middle; }
+  .s { font-size: 11.5px; fill: #5d6676; text-anchor: middle; }
+  .tl { font-size: 12px; font-weight: 600; }
+  .h1 { font-size: 30px; font-weight: 700; fill: #1d2430; }
+  .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; fill: #5b4bc4; }
+  .lg { font-size: 12.5px; fill: #3a4352; }
+</style>
+</head>
+<body>
+<svg width="1280" height="720" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="gem" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4285F4"/><stop offset=".55" stop-color="#9B72CB"/><stop offset="1" stop-color="#D96570"/>
+    </linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#2b2266" flood-opacity=".12"/>
+    </filter>
+    <marker id="mP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6d5dd3"/></marker>
+    <marker id="mR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0453a"/></marker>
+    <marker id="mB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2b86e0"/></marker>
+    <marker id="mG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1fa85a"/></marker>
+    <marker id="mO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ee8a1c"/></marker>
+    <marker id="mX" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9aa1ae"/></marker>
+  </defs>
+
+  <!-- ===================== title + legend ===================== -->
+  <text x="48" y="46" class="k">PASHUVAANI · ARCHITECTURE</text>
+  <text x="48" y="84" class="h1">Gemini is one step. Everything around it is ours.</text>
+  <g transform="translate(905,30)">
+    <g><line x1="0" y1="8" x2="26" y2="8" stroke="#6d5dd3" stroke-width="3.5"/><text x="34" y="12" class="lg">Farmer's message</text></g>
+    <g transform="translate(170,0)"><line x1="0" y1="8" x2="26" y2="8" stroke="#ee8a1c" stroke-width="3.5"/><text x="34" y="12" class="lg">AI + knowledge</text></g>
+    <g transform="translate(0,24)"><line x1="0" y1="8" x2="26" y2="8" stroke="#e0453a" stroke-width="3.5"/><text x="34" y="12" class="lg">Emergency</text></g>
+    <g transform="translate(170,24)"><line x1="0" y1="8" x2="26" y2="8" stroke="#2b86e0" stroke-width="3.5"/><text x="34" y="12" class="lg">Doctor</text></g>
+    <g transform="translate(0,48)"><line x1="0" y1="8" x2="26" y2="8" stroke="#1fa85a" stroke-width="3.5"/><text x="34" y="12" class="lg">Voice reply</text></g>
+    <g transform="translate(170,48)"><line x1="0" y1="8" x2="26" y2="8" stroke="#9aa1ae" stroke-width="3" stroke-dasharray="4 4"/><text x="34" y="12" class="lg">Records</text></g>
+  </g>
+
+  <!-- ===================== traces (drawn first, under the icons) ===================== -->
+  <g fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- purple: the farmer's message, left to right -->
+    <path d="M114 340H168" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M232 340H262" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M430 340H458" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M534 340H568" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M644 340H678" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M754 340H796" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M892 340H926" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <!-- red: emergency words skip the AI and alert the officer and the doctors at once -->
+    <path d="M606 306V196H1144" stroke="#e0453a" marker-end="url(#mR)"/>
+    <path d="M1060 196V292" stroke="#e0453a" stroke-dasharray="7 6" marker-end="url(#mR)"/>
+    <!-- blue: safety check -> doctor on Telegram; doctor's words -> voice reply -->
+    <path d="M1002 340H1144" stroke="#2b86e0" marker-end="url(#mB)"/>
+    <path d="M1212 368V452" stroke="#2b86e0" marker-end="url(#mB)"/>
+    <!-- green: advice -> voice reply -> back to the farmer -->
+    <path d="M966 376V488H1144" stroke="#1fa85a" marker-end="url(#mG)"/>
+    <path d="M1184 528V652H76V470" stroke="#1fa85a" marker-end="url(#mG)"/>
+    <!-- orange: RAG -> Gemini -->
+    <path d="M790 548H836" stroke="#ee8a1c" marker-end="url(#mO)"/>
+    <path d="M908 520V420Q908 396 884 384" stroke="#ee8a1c" marker-end="url(#mO)"/>
+    <!-- gray: records -->
+    <path d="M716 430V454H430V500" stroke="#9aa1ae" stroke-width="2.5" stroke-dasharray="5 5" marker-end="url(#mX)"/>
+  </g>
+  <!-- trace labels -->
+  <text x="870" y="187" class="tl" fill="#e0453a" text-anchor="middle">Emergency words found: no read-back, alert now (works even if the AI is down)</text>
+  <text x="1068" y="330" class="tl" fill="#2b86e0" text-anchor="middle">case card</text>
+  <text x="1202" y="424" class="tl" fill="#2b86e0" text-anchor="end">doctor speaks,</text>
+  <text x="1202" y="439" class="tl" fill="#2b86e0" text-anchor="end">translated</text>
+  <text x="1050" y="480" class="tl" fill="#1fa85a" text-anchor="middle">advice</text>
+  <text x="630" y="644" class="tl" fill="#1fa85a" text-anchor="middle">voice note back in the farmer's own language (Tamil, Hindi + 7 more)</text>
+
+  <!-- ===================== 1 · farmer ===================== -->
+  <g transform="translate(76,340)" filter="url(#sh)">
+    <circle r="38" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
+    <circle cy="-10" r="11" fill="#8a6a4a"/>
+    <path d="M-13 -18Q0 -30 13 -18Q8 -16 0 -17Q-8 -16 -13 -18Z" fill="#f2f2f2"/>
+    <path d="M-21 24Q-20 4 0 4Q20 4 21 24Z" fill="#5b4bc4"/>
+  </g>
+  <text x="76" y="396" class="t">Farmer</text>
+  <!-- what the farmer sends -->
+  <g transform="translate(34,414)" stroke="#6d5dd3" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <!-- mic -->
+    <rect x="3" y="0" width="8" height="12" rx="4"/><path d="M0 8Q7 17 14 8M7 15V19"/>
+    <!-- camera -->
+    <g transform="translate(22,2)"><rect x="0" y="3" width="17" height="12" rx="2.5"/><circle cx="8.5" cy="9" r="3.4"/><path d="M5 3L6.5 0H10.5L12 3"/></g>
+    <!-- location -->
+    <g transform="translate(47,0)"><path d="M7 19Q0 10 0 7A7 7 0 0 1 14 7Q14 10 7 19Z"/><circle cx="7" cy="7" r="2.4"/></g>
+    <!-- text -->
+    <g transform="translate(68,1)"><path d="M0 2Q0 0 2 0H14Q16 0 16 2V10Q16 12 14 12H6L2 16V12Q0 12 0 10Z"/></g>
+  </g>
+  <text x="76" y="452" class="s">voice · photo · location · text</text>
+
+  <!-- ===================== 2 · chat apps ===================== -->
+  <!-- Telegram -->
+  <g transform="translate(200,276)" filter="url(#sh)">
+    <circle r="24" fill="#29A9EB"/>
+    <path d="M-12 -1L11 -10L7 11L1 6L-3 10L-3 3L7 -5L-5 2Z" fill="#fff"/>
+  </g>
+  <!-- WhatsApp -->
+  <g transform="translate(200,340)" filter="url(#sh)">
+    <circle r="24" fill="#25D366"/>
+    <path d="M-11 12L-8.5 4.5A11.5 11.5 0 1 1 -3.5 9.8Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M-4.5 -4.5Q-5 -1 -1.5 3Q2 6.5 5 5.5L5.5 3L3 1.8L1.8 3Q-1 1.5 -2.5 -1L-1.2 -2.2L-2.2 -5Z" fill="#fff"/>
+  </g>
+  <!-- web app -->
+  <g transform="translate(200,404)" filter="url(#sh)">
+    <circle r="24" fill="#5b4bc4"/>
+    <rect x="-12" y="-9" width="24" height="18" rx="3" fill="none" stroke="#fff" stroke-width="2"/>
+    <path d="M-12 -4H12" stroke="#fff" stroke-width="2"/><circle cx="-8" cy="-6.5" r="1" fill="#fff"/>
+  </g>
+  <text x="200" y="450" class="t">Chat apps</text>
+  <text x="200" y="466" class="s">Telegram · WhatsApp · web</text>
+
+  <!-- ===================== 3 · message queue ===================== -->
+  <g filter="url(#sh)">
+    <rect x="266" y="314" width="160" height="52" rx="26" fill="#fff" stroke="#6d5dd3" stroke-width="2"/>
+  </g>
+  <!-- messages waiting in line -->
+  <g transform="translate(284,326)">
+    <g><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g transform="translate(34,0)"><rect width="28" height="28" rx="7" fill="#e4f3fd"/><rect x="6" y="7" width="16" height="14" rx="2" fill="none" stroke="#2b86e0" stroke-width="1.8"/><path d="M7 19L12 13L16 17L18 15L21 19" fill="none" stroke="#2b86e0" stroke-width="1.6"/></g>
+    <g transform="translate(68,0)"><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g transform="translate(102,0)"><rect width="28" height="28" rx="7" fill="#eaf7ef"/><path d="M7 10H21M7 14H21M7 18H16" stroke="#1fa85a" stroke-width="2" stroke-linecap="round"/></g>
+  </g>
+  <text x="346" y="392" class="t">Message queue</text>
+  <text x="346" y="408" class="s">in order, one per farmer, no duplicates</text>
+
+  <!-- ===================== 4 · speech to text ===================== -->
+  <g transform="translate(496,340)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
+    <path d="M-20 0V0M-14 -7V7M-8 -14V14M-2 -9V9M4 -17V17M10 -8V8M16 -4V4M21 0V0" stroke="#6d5dd3" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(496,388)"><rect x="-26" y="-9" width="52" height="18" rx="9" fill="#1d2430"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">Sarvam</text></g>
+  <text x="496" y="420" class="t">Speech</text><text x="496" y="436" class="t">to text</text>
+
+  <!-- ===================== 5 · emergency check ===================== -->
+  <g transform="translate(606,340)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#f3c1bd" stroke-width="2"/>
+    <path d="M0 -20L16 -13V0Q16 13 0 21Q-16 13 -16 0V-13Z" fill="#fdeceb" stroke="#e0453a" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M0 -9V3" stroke="#e0453a" stroke-width="3" stroke-linecap="round"/><circle cy="10" r="1.9" fill="#e0453a"/>
+  </g>
+  <text x="606" y="398" class="t">Emergency</text><text x="606" y="414" class="t">check</text>
+  <text x="606" y="430" class="s">9 languages</text>
+
+  <!-- ===================== 6 · conversation engine ===================== -->
+  <g transform="translate(716,340)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
+    <g stroke="#6d5dd3" stroke-width="2" fill="none">
+      <path d="M-13 -9L0 -14L13 -9M-13 -9L-7 10M13 -9L7 10M-7 10H7"/>
+    </g>
+    <g fill="#6d5dd3"><circle cx="0" cy="-14" r="4.5"/><circle cx="-13" cy="-9" r="4.5"/><circle cx="13" cy="-9" r="4.5"/><circle cx="-7" cy="10" r="4.5"/><circle cx="7" cy="10" r="4.5" fill="#1fa85a"/></g>
+  </g>
+  <text x="716" y="398" class="t">Conversation</text><text x="716" y="414" class="t">engine</text>
+
+  <!-- ===================== 7 · Gemini ===================== -->
+  <g transform="translate(846,340)" filter="url(#sh)">
+    <circle r="44" fill="#fff" stroke="#f3cf9f" stroke-width="2"/>
+    <path d="M0 -30C3 -9 9 -3 30 0C9 3 3 9 0 30C-3 9 -9 3 -30 0C-9 -3 -3 -9 0 -30Z" fill="url(#gem)"/>
+  </g>
+  <text x="846" y="404" class="t">Gemini</text>
+
+  <!-- ===================== 8 · safety check ===================== -->
+  <g transform="translate(966,340)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
+    <path d="M0 -20L16 -13V0Q16 13 0 21Q-16 13 -16 0V-13Z" fill="#eaf7ef" stroke="#1fa85a" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-7 1L-2 6L8 -5" fill="none" stroke="#1fa85a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="966" y="292" class="t">Safety check</text>
+
+  <!-- ===================== RAG (next) ===================== -->
+  <rect x="640" y="492" width="300" height="118" rx="16" fill="#fff8ef" stroke="#ee8a1c" stroke-width="1.8" stroke-dasharray="7 5"/>
+  <g transform="translate(902,506)"><rect x="-24" y="-9" width="48" height="18" rx="9" fill="#ee8a1c"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">NEXT</text></g>
+  <!-- guideline documents -->
+  <g transform="translate(756,548)">
+    <rect x="-14" y="-22" width="30" height="38" rx="3" fill="#fff" stroke="#e0b98a" stroke-width="1.5"/>
+    <rect x="-20" y="-17" width="30" height="38" rx="3" fill="#fff" stroke="#ee8a1c" stroke-width="1.8"/>
+    <path d="M-14 -8H4M-14 -2H4M-14 4H4M-14 10H-2" stroke="#ee8a1c" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+  <text x="756" y="590" class="s" fill="#7a4a10">12 official vet guidelines</text>
+  <!-- vector store -->
+  <g transform="translate(870,548)">
+    <ellipse cy="-14" rx="22" ry="7" fill="#fff" stroke="#ee8a1c" stroke-width="1.8"/>
+    <path d="M-22 -14V14A22 7 0 0 0 22 14V-14" fill="#fff" stroke="#ee8a1c" stroke-width="1.8"/>
+    <ellipse cy="-14" rx="22" ry="7" fill="#fff3e3" stroke="#ee8a1c" stroke-width="1.8"/>
+    <g fill="#ee8a1c"><circle cx="-10" cy="0" r="2"/><circle cx="0" cy="3" r="2"/><circle cx="10" cy="-1" r="2"/><circle cx="-5" cy="9" r="2"/><circle cx="6" cy="10" r="2"/></g>
+  </g>
+  <text x="870" y="590" class="s" fill="#7a4a10">searchable index</text>
+  <text x="680" y="519" class="tl" fill="#b8650a">RAG</text>
+  <text x="790" y="535" class="s" fill="#7a4a10" text-anchor="middle"> </text>
+  <text x="898" y="452" class="tl" fill="#b8650a" text-anchor="end">right guideline,</text>
+  <text x="898" y="467" class="tl" fill="#b8650a" text-anchor="end">every answer</text>
+
+  <!-- ===================== records (under the hood) ===================== -->
+  <rect x="258" y="508" width="336" height="102" rx="16" fill="#f4f5f9" stroke="#dfe2ea" stroke-width="1.5"/>
+  <!-- database -->
+  <g transform="translate(306,548)">
+    <ellipse cy="-12" rx="17" ry="6" fill="#fff" stroke="#7d8594" stroke-width="1.8"/>
+    <path d="M-17 -12V12A17 6 0 0 0 17 12V-12" fill="#fff" stroke="#7d8594" stroke-width="1.8"/>
+    <ellipse cy="-12" rx="17" ry="6" fill="#eef0f5" stroke="#7d8594" stroke-width="1.8"/>
+    <path d="M-17 0A17 6 0 0 0 17 0" fill="none" stroke="#7d8594" stroke-width="1.5"/>
+  </g>
+  <text x="306" y="590" class="s">Cases &amp; herd</text>
+  <!-- 48 h check-in -->
+  <g transform="translate(384,548)" fill="none" stroke="#7d8594" stroke-width="1.8" stroke-linecap="round">
+    <circle r="16" fill="#fff"/><path d="M0 -9V0L7 5"/>
+  </g>
+  <text x="384" y="590" class="s">48 h check-in</text>
+  <!-- outbreak clusters -->
+  <g transform="translate(462,548)">
+    <circle r="17" fill="#fdeceb" stroke="#e0453a" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <g fill="#e0453a"><circle cx="-6" cy="-4" r="3"/><circle cx="5" cy="-6" r="3"/><circle cx="1" cy="6" r="3"/></g>
+  </g>
+  <text x="462" y="590" class="s">Outbreak alerts</text>
+  <!-- dashboards -->
+  <g transform="translate(542,548)" fill="none" stroke="#7d8594" stroke-width="1.8" stroke-linejoin="round">
+    <rect x="-18" y="-14" width="36" height="24" rx="3" fill="#fff"/><path d="M-6 16H6M0 10V16"/>
+    <path d="M-11 4L-4 -3L1 1L10 -8" stroke="#6d5dd3"/>
+  </g>
+  <text x="542" y="590" class="s">Dashboards</text>
+
+  <!-- ===================== outputs ===================== -->
+  <!-- district officer + 1962 -->
+  <g transform="translate(1184,196)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#f3c1bd" stroke-width="2"/>
+    <path d="M-14 10V0A14 14 0 0 1 14 0V10Z" fill="#e0453a"/>
+    <rect x="-19" y="10" width="38" height="7" rx="2" fill="#1d2430"/>
+    <path d="M0 -24V-19M-17 -17L-13 -13M17 -17L13 -13" stroke="#e0453a" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="-4" cy="2" r="3" fill="#fff" opacity=".7"/>
+  </g>
+  <text x="1184" y="252" class="t">District officer</text>
+  <text x="1184" y="268" class="s">+ 1962 ambulance</text>
+  <text x="1052" y="250" class="s" fill="#e0453a" style="text-anchor:end">doctors too</text>
+  <!-- doctor on Telegram -->
+  <g transform="translate(1184,340)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#bfdcf7" stroke-width="2"/>
+    <path d="M-10 -16V-2A10 10 0 0 0 10 -2V-16" fill="none" stroke="#2b86e0" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M0 8V12A9 9 0 0 0 18 12V4" fill="none" stroke="#2b86e0" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="18" cy="1" r="4" fill="#fff" stroke="#2b86e0" stroke-width="2.4"/>
+    <circle cx="-10" cy="-17" r="2.2" fill="#2b86e0"/><circle cx="10" cy="-17" r="2.2" fill="#2b86e0"/>
+  </g>
+  <g transform="translate(1212,316)"><circle r="10" fill="#29A9EB"/><path d="M-5.5 -0.5L5 -4.5L3 5L0.5 2.7L-1.4 4.5L-1.4 1.4L3.2 -2.3L-2.3 1Z" fill="#fff"/></g>
+  <text x="1184" y="392" class="t">Doctor</text>
+  <!-- voice reply -->
+  <g transform="translate(1184,488)" filter="url(#sh)">
+    <circle r="36" fill="#fff" stroke="#bfe6cf" stroke-width="2"/>
+    <path d="M-16 -6H-8L2 -15V15L-8 6H-16Z" fill="#1fa85a" stroke="#1fa85a" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M7 -7Q12 0 7 7M12 -12Q20 0 12 12" fill="none" stroke="#1fa85a" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(1110,560)"><rect x="-26" y="-9" width="52" height="18" rx="9" fill="#1d2430"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">Sarvam</text></g>
+  <text x="1140" y="540" class="t" text-anchor="end" style="text-anchor:end">Voice reply</text>
+
+  <text x="48" y="700" font-size="12" fill="#8a93a3">Switch Gemini off and the farmer still gets the emergency check, 1962 and a doctor. RAG is the next step: built on the 12 guideline PDFs we collected.</text>
+  <text x="1232" y="700" font-size="12" fill="#8a93a3" text-anchor="end">PashuVaani</text>
+</svg>
+</body>
+</html>

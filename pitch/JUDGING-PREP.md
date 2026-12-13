@@ -4,9 +4,10 @@ How we will be judged, what they will ask, how we answer, and what to do before 
 About 500 teams enter and 15 reach round 2. **The pitch itself is 2 minutes** (script in section 7); everything
 else here is for the questions afterwards, where we can go as deep as they want.
 
-Updated 2026-12-12 for: Telegram language choice and spoken welcome, voice-only replies, the photo request,
+Updated 2026-12-13 for: Telegram language choice and spoken welcome, voice-only replies, the photo request,
 backup API keys, Sarvam-first speech, the farmer's own QR code, voice control of the whole app, the
-official guideline library, and the hard challenges (buyers, busy vets, silent doctors, districts) in 4.5.
+official guideline library, the hard challenges (buyers, busy vets, silent doctors, districts) in 4.5, and
+**doctors on Telegram**: cases offered to every doctor, first to accept takes it, a 5-minute time limit (13).
 
 ---
 
@@ -15,7 +16,7 @@ official guideline library, and the hard challenges (buyers, busy vets, silent d
 | Round | Who judges | Criterion | Weight | Our strongest proof |
 |---|---|---|---|---|
 | 1 | Mentors | **Build depth** | **50%** | Code-enforced triage flow, safety filter, emergency words without AI, backup keys, voice control parser, outbreak clustering |
-| 1 | Mentors | **Live reliability** | 20% | 80 automated tests, AI-down fallbacks, backup keys, one-scan Telegram demo |
+| 1 | Mentors | **Live reliability** | 20% | 205 automated tests, AI-down fallbacks, backup keys, one-scan Telegram demo |
 | 1 | Mentors | **Voice-first flow** | 15% | Voice in, voice out in Telegram and the app, and now the **whole app can be driven by voice** |
 | 1 | Mentors | **User fit for voice** | 15% | Farmers who cannot type in their script, hands busy with animals, a time-critical problem |
 | 2 | Jury (top 15) | Problem and market | 25% | 535.78 million livestock, India the largest milk producer, too few vets in villages |
@@ -80,7 +81,14 @@ Sarvam, not to what the APIs do.
     app, in Telegram (testing) and WhatsApp (production). Each farmer's own QR code links their Telegram to
     their profile, so the doctor sees one farmer, whatever they use.
 12. **Engineering basics.** Duplicate messages are ignored, one farmer's messages are handled in order,
-    80 automated tests, Docker image.
+    205 automated tests, Docker image.
+13. **Doctors on Telegram, like a delivery app** (`app/doctors.py`, new). A doctor scans the QR code in their
+    Doctor tab. Each finished case goes to every linked doctor as a short card with Accept / Pass and a
+    5-minute timer. Only the first accept wins (one database update that succeeds once); the other cards
+    change to "Taken by Dr X", and a doctor who tries later is told so. No accept in time: a red case tells the
+    farmer by voice to call 1962 now; a yellow case tells them the doctors are busy. After accepting, the
+    doctor gets the full case and simply talks: a voice note in English becomes a Tamil voice note for the
+    farmer, and the farmer's answers come back in English.
 
 **Likely questions and answers**
 
@@ -100,11 +108,15 @@ Sarvam, not to what the APIs do.
 **Before the demo (checklist)**
 - [ ] Put **backup keys** in `.env` (`GEMINI_API_KEY_2`, `_3`, `SARVAM_API_KEY_2`, `_3`) and check Sarvam credits.
 - [ ] Restart the server after any `.env` change.
-- [ ] Run `uv run pytest` the morning of the demo (80 tests should pass).
+- [ ] Run `uv run pytest` the morning of the demo (205 tests should pass).
 - [ ] **Telegram:** scan the farmer's QR from a second phone, tap Start, choose Tamil, hear the welcome, send a
       voice note, check the reply time. Only one server may run the bot at a time.
 - [ ] **Voice control with a real microphone:** tap "Voice control", say "my animals", "read this", "back",
       "stop". (So far it was tested by typing commands; the microphone loop has not been tried live.)
+- [ ] **Doctor on Telegram (needs three Telegram accounts):** the farmer's phone, doctor A, doctor B. A scans
+  the QR in `#/doctor/1/telegram`, B in `#/doctor/2/telegram`. Farmer reports a case → both get the card → A
+  accepts → B's card says "Taken" and B's "accept" is told who has it → A sends an English voice note → the
+  farmer hears it in Tamil. For the timer, set `OFFER_TIMEOUT_SECONDS=60` in `.env` and restart.
 - [ ] Test in a noisy room and with a quiet speaker.
 - [ ] Have the 3D district view already loaded (it takes a few seconds).
 - [ ] Charge both phones; mobile hotspot as a backup network.
@@ -253,11 +265,13 @@ sellers: neutral advice is the product."
 2. **It replaces calls he already gets.** Today farmers phone him at any hour with "my cow is not well" and no
    details. With PashuVaani he sees a list sorted by urgency, with symptoms, photo, location and the farmer's
    voice, and replies by voice in seconds. Less phone time, not more.
-3. **The first reader should not be the vet.** In the pilot the queue goes to a **paravet, livestock
+3. **He chooses, from his phone.** New cases arrive on Telegram as a short card, like a delivery app: he
+   taps Accept only when he can take it, and answers with a voice note. If he can't, another doctor takes it.
+4. **The first reader should not be the vet.** In the pilot the queue goes to a **paravet, livestock
    inspector, Pashu Sakhi or 1962 operator**, who handles routine cases and passes only red and doubtful
    yellow cases to the vet. That is how the field already works; we make it faster. *(Today the app sends cases
    straight to one doctor: routing through a paravet first is the pilot plan, not built yet.)*
-4. **What is in it for him.** Government vet: the case record is written for him, and red cases reach him
+5. **What is in it for him.** Government vet: the case record is written for him, and red cases reach him
    before they become deaths he is blamed for. Cooperative or private vet: cases become paid visits.
 
 **Trade-off to admit:** if no vet engages, PashuVaani is "safe first aid plus call 1962". That still helps,
@@ -265,19 +279,22 @@ but it is half the product. So the pilot starts with **one vet who wants it**, n
 
 #### "What if the doctor does not respond?"
 
-**What the app does today:** the farmer already has the advice; red cases are told to call 1962 at once. After
-2 days PashuVaani checks in by itself; if the farmer says "worse", the case is flagged "Call the farmer" on the
-vet's dashboard.
+**This is built now** (`app/doctors.py`):
+- The farmer already has the first-aid advice before any doctor is involved.
+- The case goes to **every doctor linked on Telegram** at once, not one. The first to tap Accept takes it;
+  the others see "Taken by Dr X", and a doctor who tries later is told "Dr X is already working on it".
+- **5-minute time limit.** Nobody accepts: a **red** case tells the farmer by voice, in their language, to call
+  1962 (animal ambulance) now, with the nearest vet's number if we have it. A **yellow** case tells them
+  honestly that the doctors are busy, the case is on their list, and to call 1962 if it gets worse.
+- The case stays open after the time limit, so a doctor can still accept it later; the farmer is then told
+  which doctor is on it.
+- After 2 days PashuVaani checks in by itself; "worse" sends the case to the doctors again.
 
-**What it does not do yet** (say it honestly): no reminder to the vet, no hand-over to another vet, and no
-message telling the farmer "the doctor has not seen it yet". The plan:
-- A **time limit per urgency**, for example red 15 minutes and yellow 4 hours (to agree with the vets).
-- When it runs out: remind the vet, then pass the case to the next-nearest vet or the 1962 operator.
-- Tell the farmer the truth: "The doctor has not seen this yet. If she gets worse, call 1962 now."
-- Show response times on a dashboard the district office also sees.
+**Still to do:** a different time limit per urgency (today one limit for all), a reminder before it runs out,
+routing to the 1962 operator's own phone, and a response-time dashboard for the district office.
 
-**One line:** "The farmer never waits on the vet for first aid. For the vet's part we add a time limit, a
-hand-over to the next vet or 1962, and an honest message to the farmer."
+**One line:** "The farmer never waits on a doctor for first aid. The case goes to every doctor at once; the first
+to accept takes it. If nobody accepts in 5 minutes, an urgent case is told to call 1962 straight away."
 
 #### The district official
 
@@ -324,8 +341,9 @@ lumpy skin, mastitis, calving trouble, wounds, poisoning); places with some vet 
 |---|---|
 | "Isn't this replacing vets?" | "No. It triages so vets see the right animal first. Every case goes to a vet." |
 | "Who is liable if a cow dies?" | "We give first aid only, never a prescription, and always point to a registered vet. In the pilot, vets review the advice rules." |
-| "Why would a busy vet use this?" | "It replaces calls he already gets with ready cases, and routine ones are handled by a paravet." |
-| "What if nobody answers the farmer?" | "First aid is instant. Red cases go to 1962 immediately. The vet's part gets a time limit and a hand-over: next on our list." |
+| "Why would a busy vet use this?" | "He gets a short card on his phone, like a delivery app, and accepts only when he can. He answers with a voice note; the farmer hears it in Tamil." |
+| "What if nobody answers the farmer?" | "First aid is instant. The case goes to every doctor at once; if nobody accepts in 5 minutes, an urgent case is told to call 1962 right away. That is built." |
+| "What if two doctors accept?" | "Only the first one gets it: the other is told who has it. It is one database update that can only succeed once." |
 | "Who pays?" | "Dairy cooperatives first: a sick cow is lost milk for them, and their milk centre is our distribution." |
 
 ---
@@ -363,7 +381,7 @@ lumpy skin, mastitis, calving trouble, wounds, poisoning); places with some vet 
 | 6 | Advice pulled from the 12 official guides, with the source shown to the vet | Build depth, risks | Medium | In progress (guides downloaded) |
 | 7 | A "why this advice" panel for the vet: rules fired, glossary words found, checks passed | Build depth | Small | Suggested |
 | 8 | A reliability page: AI time per reply, fallbacks used, keys switched | Reliability | Small | Suggested |
-| 9 | **Time limit for the vet**: remind, then hand red/yellow cases to the next vet or 1962, and tell the farmer honestly | Risks, adoption | Small | Suggested, high value |
+| 9 | **Doctors on Telegram**: case offered to every doctor, first to accept takes it, 5-minute limit, 1962 for red cases, voice replies translated for the farmer | Risks, adoption, voice-first | Medium | ✅ (test on two real phones) |
 | 10 | **Paravet queue**: a paravet or 1962 operator reads cases first, the vet gets only red and doubtful ones | Adoption | Medium | Suggested |
 | 11 | **Outbreak alert sent** to the district official (SMS / WhatsApp), not only shown on the map | Adoption | Small | Suggested |
 
@@ -388,13 +406,14 @@ Six slides, about 20 seconds each. Rehearse with a timer; cut words, not slides.
 | 0:00–0:10 | 1 · Title | "PashuVaani is a vet helpline you just talk to. A farmer speaks about a sick animal in their own language; we ask, advise by voice, and hand the case to a government vet." |
 | 0:10–0:30 | 2 · Problem | "India has 536 million livestock and makes a quarter of the world's milk. But when a small farmer's cow falls sick, the vet is far, she can't type in her script, and a wrong guess costs months of income." |
 | 0:30–1:00 | 3 · Solution | "She scans one QR code and picks Tamil. She sends a voice note. PashuVaani asks two questions, asks for a photo, reads the facts back, and answers by voice: how urgent, safe first aid, call 1962 if it's an emergency. The vet sees it in English, replies by voice, and she hears it in Tamil. And the whole app can be driven by voice." *(If allowed: play a 10-second clip of the Telegram voice reply here.)* |
-| 1:00–1:25 | 4 · Built beyond the AI | "The AI is one step. Our code decides each step, blocks medicine names and doses, and catches emergencies even with the AI switched off. Backup keys and four speech providers keep it up. 80 automated tests." |
+| 1:00–1:25 | 4 · Built beyond the AI | "The AI is one step. Our code decides each step, blocks medicine names and doses, and catches emergencies even with the AI switched off. Backup keys and four speech providers keep it up. 205 automated tests." |
 | 1:25–1:45 | 5 · Edge and spread | "Others offer forms or a paid call. We give voice triage in a chat app farmers already use, with the vet in the loop. Free for farmers; paid by state departments and dairy cooperatives; spread by a QR poster in the vet clinic." |
 | 1:45–2:00 | 6 · Ask | "We want to pilot in Kanchipuram with one vet hospital, with advice grounded in official guidelines and reviewed by vets. We need a district or cooperative partner. Thank you." |
 
 **If the format allows a live demo instead of slide 3:** scan → Tamil → voice note "my cow is not eating
 and has blisters in the mouth" → follow-up arrives as voice → vet dashboard shows it in English. Keep the
-Telegram chat already open; do not rely on the room's Wi-Fi.
+Telegram chat already open; do not rely on the room's Wi-Fi. Add the doctor's phone: the case card arrives, tap
+Accept, send a short English voice note, and play the Tamil voice note on the farmer's phone.
 
 ---
 
@@ -413,7 +432,9 @@ Telegram chat already open; do not rely on the room's Wi-Fi.
 - Official guides collected (in `guidelines/`): NDDB handbook, home-remedy brochure and cow comfort manual;
   the national foot-and-mouth and brucellosis guidelines; FAO small-scale dairy manual (vols 3–5) and lumpy skin
   manual; WOAH lumpy skin poster; ICRISAT dairy practices; CBSE/NDRI dairy animal management.
-- Tests: 80 automated tests.
+- Tests: 205 automated tests.
 - **Not done yet:** login, consent screen, vet review of the advice, advice retrieval from the guides, real
-  users, a live microphone test of voice control, WhatsApp against Meta's servers, a time limit and hand-over
-  when the vet does not answer, a paravet queue, outbreak alerts sent to the district.
+  users, a live microphone test of voice control, WhatsApp against Meta's servers, a test of the doctor flow on
+  real phones, a time limit per urgency, a paravet queue, outbreak alerts sent to the district.
+- Doctors on Telegram: QR code in the Doctor tab; every linked doctor gets each case; first accept wins;
+  5-minute limit (`OFFER_TIMEOUT_SECONDS`, set 60 for a demo); red case + no accept = "call 1962" to the farmer.

@@ -117,6 +117,31 @@ CREATE TABLE IF NOT EXISTS chat_texts (            -- the words of a voice reply
     text TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS case_offers (           -- a case shown to a doctor on Telegram, waiting for "Accept"
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    vet_id INTEGER NOT NULL REFERENCES vet_hospitals(id),
+    chat_id TEXT NOT NULL,                        -- the doctor's Telegram chat
+    message_id INTEGER,                           -- the offer message, edited when the case is taken or expires
+    sent_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'           -- open|accepted|taken|passed|expired
+);
+CREATE TABLE IF NOT EXISTS officials (              -- the district veterinary officer / 1962 desk: every red case at once
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    district TEXT,
+    tg_chat TEXT,                                 -- their Telegram chat, linked by the QR code on the district page
+    link_code TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS official_alerts (       -- an emergency card sent to an official, edited once one of them calls
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    official_id INTEGER NOT NULL REFERENCES officials(id),
+    chat_id TEXT NOT NULL,
+    message_id INTEGER,
+    sent_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbreak_alerts (
     id INTEGER PRIMARY KEY,
     disease TEXT NOT NULL,
@@ -161,6 +186,15 @@ MIGRATIONS = [
     ("messages", "sender", "TEXT"),            # out messages: NULL = PashuVaani, 'doctor' = the doctor's own reply
     ("messages", "tts_path", "TEXT"),          # doctor reply spoken in the farmer's language
     ("messages", "read_at", "REAL"),           # doctor reply: when the farmer heard or opened it
+    ("vet_hospitals", "tg_chat", "TEXT"),      # the doctor's own Telegram chat ("tg:<id>"), linked by their QR code
+    ("vet_hospitals", "link_code", "TEXT"),    # secret part of the doctor's QR code (t.me/<bot>?start=d<code>)
+    ("vet_hospitals", "active_case_id", "INTEGER"),   # the case the doctor is talking about on Telegram now
+    ("cases", "offer_expires_at", "REAL"),     # offered to every linked doctor until then (5 minutes)
+    ("cases", "offer_state", "TEXT"),          # offered|taken|expired
+    ("cases", "claimed_by", "INTEGER"),        # the doctor who accepted it
+    ("cases", "claimed_at", "REAL"),
+    ("cases", "official_id", "INTEGER"),       # the official who is calling the farmer about this emergency
+    ("cases", "official_at", "REAL"),
 ]
 
 
@@ -207,6 +241,12 @@ def execute(sql: str, params: tuple | dict = ()) -> int:
     with _lock:
         cur = connect().execute(sql, params)
         return cur.lastrowid or 0
+
+
+def changed(sql: str, params: tuple | dict = ()) -> int:
+    """Run an UPDATE and return how many rows it changed (used to let only the first doctor take a case)."""
+    with _lock:
+        return connect().execute(sql, params).rowcount
 
 
 def now() -> float:

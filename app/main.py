@@ -14,7 +14,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadF
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, config, conversation, db, messaging, qr, seed, speech
+from . import config, conversation, db, doctors, messaging, officials, qr, seed, speech
 from .channel import AppChannel, InboundMessage
 from .webapi import _messages, media_router, router as api_router
 
@@ -49,6 +49,8 @@ async def lifespan(app: FastAPI):
         else:
             tasks.append(asyncio.create_task(tg.poll_forever()))
         tasks.append(asyncio.create_task(conversation.followup_loop(messaging.router, prefix="tg:")))
+        # cases offered to doctors on Telegram: after 5 minutes with no "Accept", the farmer is told what to do
+        tasks.append(asyncio.create_task(doctors.offer_loop()))
     else:
         log.info("Telegram is off (set TELEGRAM_BOT_TOKEN to let farmers talk to the bot)")
     if messaging.whatsapp.enabled:
@@ -121,6 +123,57 @@ async def farmer_telegram(farmer_id: int):
 @app.get("/api/farmers/{farmer_id}/telegram/qr.svg")
 async def farmer_telegram_qr(farmer_id: int):
     info = await farmer_telegram(farmer_id)
+    if not info.get("enabled"):
+        raise HTTPException(404, "Telegram is not set up")
+    return Response(qr.svg(info["link"]), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/doctors/{vet_id}/telegram")
+async def doctor_telegram(vet_id: int):
+    """The doctor's own Telegram link: scanning it makes that chat the doctor's, where new cases arrive."""
+    vet = db.one("SELECT * FROM vet_hospitals WHERE id=?", (vet_id,))
+    if not vet:
+        raise HTTPException(404)
+    if not messaging.telegram.enabled:
+        return {"enabled": False}
+    try:
+        me = await messaging.telegram.me()
+    except Exception as e:
+        log.warning("could not read the Telegram bot profile: %s", e)
+        return {"enabled": False}
+    return {"enabled": True, "username": me.get("username"),
+            "link": f"https://t.me/{me.get('username')}?start=d{doctors.link_code(vet_id)}",
+            "linked": bool(vet.get("tg_chat")), "offer_minutes": max(1, config.OFFER_TIMEOUT_SECONDS // 60),
+            "linked_doctors": [doctors.doctor_name(d) for d in doctors.linked_doctors()]}
+
+
+@app.get("/api/doctors/{vet_id}/telegram/qr.svg")
+async def doctor_telegram_qr(vet_id: int):
+    info = await doctor_telegram(vet_id)
+    if not info.get("enabled"):
+        raise HTTPException(404, "Telegram is not set up")
+    return Response(qr.svg(info["link"]), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/officials/telegram")
+async def official_telegram():
+    """The district officer's Telegram link: scanning it makes that chat get every emergency at once."""
+    o = officials.default_official()
+    if not messaging.telegram.enabled:
+        return {"enabled": False, "name": o["name"]}
+    try:
+        me = await messaging.telegram.me()
+    except Exception as e:
+        log.warning("could not read the Telegram bot profile: %s", e)
+        return {"enabled": False, "name": o["name"]}
+    return {"enabled": True, "username": me.get("username"), "name": o["name"],
+            "link": f"https://t.me/{me.get('username')}?start=o{officials.link_code(o['id'])}",
+            "linked": bool(o.get("tg_chat")), "linked_officials": [x["name"] for x in officials.linked()]}
+
+
+@app.get("/api/officials/telegram/qr.svg")
+async def official_telegram_qr():
+    info = await official_telegram()
     if not info.get("enabled"):
         raise HTTPException(404, "Telegram is not set up")
     return Response(qr.svg(info["link"]), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
@@ -226,19 +279,6 @@ async def farmer_talk(farmer_id: int, text: str = Form(""), transcript: str = Fo
 _background: set[asyncio.Task] = set()
 
 
-async def _voice_doctor_reply(message_id: int, text: str, lang: str, farmer: dict | None = None,
-                              doctor: str | None = None) -> None:
-    tts = None
-    try:
-        tts = await speech.synthesize(text, lang)
-        if tts:
-            db.execute("UPDATE messages SET tts_path=? WHERE id=?", (str(tts), message_id))
-    except Exception:   # the farmer still has the words and the doctor's own voice
-        log.exception("could not voice the doctor's reply %s", message_id)
-    if farmer and messaging.is_chat_app(farmer["channel_id"]):   # a Telegram / WhatsApp farmer gets it in their chat
-        await messaging.deliver(farmer, text, tts, header=f"👩‍⚕️ {doctor or 'Doctor'}:")
-
-
 @app.post("/api/cases/{case_id}/reply")
 async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | None = File(None)):
     """The doctor answers the farmer on a case, by voice note or text. The farmer sees it in their chat
@@ -246,7 +286,6 @@ async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | N
     case = db.get_case(case_id)
     if not case:
         raise HTTPException(404)
-    farmer = db.one("SELECT * FROM farmers WHERE id=?", (case["farmer_id"],))
     media_path = None
     said = text.strip()
     if audio is not None:
@@ -259,35 +298,9 @@ async def doctor_reply(case_id: int, text: str = Form(""), audio: UploadFile | N
                 log.warning("could not transcribe the doctor's voice note: %s", e)
     if not said and media_path is None:
         raise HTTPException(400, "send a voice note or text")
-
-    farmer_lang = farmer.get("language") or case.get("language") or "hi"
-    for_farmer, said_en, tts = said, said, None
-    if said:
-        try:
-            out = await agent.doctor_reply_for_farmer(said, farmer_lang)
-            for_farmer, said_en = out.text_for_farmer.strip() or said, out.text_en.strip() or said
-        except agent.AgentError as e:
-            log.warning("could not translate the doctor's reply, sending it as said: %s", e)
-    mid = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="out", sender="doctor",
-                         kind="audio" if media_path else "text", media_path=str(media_path) if media_path else None,
-                         tts_path=None, transcript=for_farmer or None,
-                         translation_en=said_en or None, language=farmer_lang)
-    if for_farmer:   # the spoken version is made after Send returns, so the doctor is not kept waiting
-        vet = db.one("SELECT name FROM vet_hospitals WHERE id=?", (case.get("vet_hospital_id"),)) or {}
-        task = asyncio.create_task(_voice_doctor_reply(mid, for_farmer, farmer_lang, farmer, vet.get("name")))
-        _background.add(task)
-        task.add_done_callback(_background.discard)
-    db.update_case(case_id, needs_human=0)   # the doctor has been in touch
-    # let the farmer answer right away in that conversation, unless they are busy in another one
-    conv = db.get_conversation(farmer["channel_id"])
-    if conv and conv.get("case_id") == case_id:   # the farmer is mid-conversation on this case: tell PashuVaani
-        conv["history"].append({"role": "doctor", "text": said_en or for_farmer or "(voice note)"})
-        db.save_conversation(conv)
-    elif not conv:
-        db.save_conversation({"channel_id": farmer["channel_id"], "case_id": case_id, "stage": "followup",
-                              "followups_asked": 0, "confirm_attempts": 0, "photo_paths": [],
-                              "history": [{"role": "doctor", "text": said_en or for_farmer or "(voice note)"}]})
-    return {"message": _messages("id=?", (mid,))[0]}
+    # the spoken version is made after Send returns, so the doctor is not kept waiting
+    out = await doctors.send_reply(case_id, said, media_path, wait_for_voice=False)
+    return {"message": _messages("id=?", (out["message_id"],))[0]}
 
 
 @app.post("/api/farmers/{farmer_id}/new-conversation")

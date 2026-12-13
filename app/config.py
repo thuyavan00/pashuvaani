@@ -52,6 +52,8 @@ CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
 
 # Behaviour
 FOLLOWUP_DELAY_SECONDS = int(_env("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
+# a finished case is offered to every doctor linked on Telegram; the first to accept takes it
+OFFER_TIMEOUT_SECONDS = int(_env("OFFER_TIMEOUT_SECONDS", "300"))
 CONVERSATION_TIMEOUT_SECONDS = int(_env("CONVERSATION_TIMEOUT_SECONDS", str(24 * 3600)))
 MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "0.4"))   # a spoken "yes" is about 0.5-1 s
 MIN_STT_CONFIDENCE = float(_env("MIN_STT_CONFIDENCE", "0.45"))

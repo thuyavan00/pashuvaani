@@ -14,7 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import agent, config, db, gemini, geo, languages, listening, redflags, safety, speech
+from . import agent, config, db, doctors, gemini, geo, languages, listening, officials, redflags, safety, speech
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
@@ -185,6 +185,12 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
     if conv and conv["stage"] != "followup" and db.now() - conv["updated_at"] > config.CONVERSATION_TIMEOUT_SECONDS:
         db.clear_conversation(msg.channel_id)
         conv = None
+    # a doctor on Telegram is working on this farmer's case: what the farmer sends now (the photo the doctor
+    # asked for, an answer) goes to that case and that doctor, not into a new case for PashuVaani
+    talking = doctors.talking_case(farmer["id"]) if msg.kind != "location" else None
+    if talking and (not conv or conv["case_id"] != talking):
+        conv = {"channel_id": msg.channel_id, "case_id": talking, "stage": "followup",
+                "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
 
     if msg.kind == "location":
         district = geo.district_for(msg.lat, msg.lon)  # type: ignore[arg-type]
@@ -217,7 +223,7 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
                                 ext_message_id=msg.ext_id, media_path=str(path), transcript=msg.text)
         if msg.text:
             new_text = msg.text
-        elif not conv["history"]:
+        elif not conv["history"] and not talking:
             db.save_conversation(conv)  # hold the photo until the voice note arrives
             await say(ch, farmer, lang, languages.phrase("photo_received", lang), case_id=case_id)
             return
@@ -232,6 +238,9 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         note = "[The farmer's voice note is attached as audio. Listen to it.]"
         if heard:
             note += f" (The phone's speech recognition guessed: {heard})"
+        if doctors.farmer_said(case_id, msg_id):
+            await _to_doctor(ch, farmer, conv, heard, lang)
+            return
         await run_agent_turn(ch, farmer, conv, note, None, msg_id, audio=msg.media_path)
         return
 
@@ -263,7 +272,17 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         msg_id = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="in", kind="text",
                                 ext_message_id=msg.ext_id, transcript=new_text)
 
+    # a doctor who accepted this case on Telegram gets it in English; while they are talking, they answer
+    if doctors.farmer_said(case_id, msg_id):
+        await _to_doctor(ch, farmer, conv, new_text, lang)
+        return
     await run_agent_turn(ch, farmer, conv, new_text, stt_lang, msg_id)
+
+
+async def _to_doctor(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], said: str, lang: str) -> None:
+    conv["history"].append({"role": "farmer", "text": said or "(voice note)"})
+    db.save_conversation(conv)
+    await say(ch, farmer, lang, languages.phrase("sent_to_doctor", lang), case_id=conv["case_id"])
 
 
 _heard: dict[str, speech.Transcription] = {}
@@ -392,6 +411,13 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             db.update_case(case_id, urgency="red")
         elif turn.farmer_confirmed == "corrected" and (case or {}).get("urgency") == "red":
             db.update_case(case_id, urgency=None)   # the farmer corrected what made it an emergency
+        if (turn.urgency == "red" or redflags.minimum_urgency(flags) == "red") and turn.farmer_confirmed != "corrected":
+            # An emergency is never read back for a "yes" first: the district officer and every doctor get it
+            # now, and the farmer is told help is coming and to call 1962.
+            db.update_case(case_id, facts_en=turn.facts_readback_en or turn.transcript_en or None,
+                           condition_en=turn.condition_en or None)
+            await _escalate(ch, farmer, conv, lang, turn, heard=new_text, flags=flags)
+            return turn
 
     # ---- act
     if turn is None or turn.action == "escalate_to_human":
@@ -400,7 +426,7 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
 
     photo_asked = any(PHOTO_ASKED in h.get("text", "") for h in conv["history"])
     if (config.ASK_FOR_PHOTO and turn.action == "confirm_facts" and not conv["photo_paths"] and not photo_asked
-            and turn.urgency != "red" and not flags):
+            and turn.urgency != "red" and redflags.minimum_urgency(flags) != "red"):
         # Before reading the facts back, ask once for a photo: it helps the AI and the doctor. The farmer may
         # send one or say they cannot; the next turn then reads the facts back. Emergencies are not delayed.
         ask = languages.phrase("ask_photo", lang)
@@ -455,6 +481,9 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         )
         db.clear_conversation(conv["channel_id"])
         await say(ch, farmer, lang, spoken, summary, case_id=case_id)
+        doctors.case_ready(case_id)   # every doctor on Telegram gets a short card: first to accept takes it
+        if turn.urgency == "red":
+            officials.alert(case_id)
         if turn.reportable_disease != "none":
             alert = geo.check_outbreak(case_id)
             if alert:
@@ -477,6 +506,8 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         db.update_case(case_id, **fields)
         db.clear_conversation(conv["channel_id"])
         await say(ch, farmer, lang, spoken, summary, case_id=case_id)
+        if outcome == "worse":
+            doctors.case_ready(case_id)
         return turn
     return turn
 
@@ -532,20 +563,23 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
             log.warning("AI unavailable; emergency signs found without it for case %s: %s", case_id, flags)
     if URGENCY_RANK.get(case.get("urgency") or "none", 0) > URGENCY_RANK[urgency]:
         urgency = case["urgency"]
-    spoken = languages.phrase("human_handoff", lang)
+    # red: "emergency, the officer and the doctors are alerted, call 1962"; otherwise "a doctor will call you"
+    spoken = languages.phrase(("emergency_alerted" if officials.linked() else "emergency_doctors") if urgency == "red"
+                              else "human_handoff", lang)
     if disease:
         spoken += " " + languages.phrase("isolate", lang)
     vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
     if vet and vet.get("phone"):
         spoken += " " + languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"])
-    if urgency == "red":
-        spoken += " " + languages.phrase("call_1962", lang)
     extra = {"symptoms_en": flags} if flags and not case.get("symptoms_en") else {}
     db.update_case(case_id, status="escalated", urgency=urgency, needs_human=1, nearest_vet=vet,
                    vet_hospital_id=vet["id"] if vet else case.get("vet_hospital_id"),
                    reportable_disease=disease, followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS, **extra)
     db.clear_conversation(conv["channel_id"])
     text = f"{languages.URGENCY_EMOJI[urgency]} {languages.urgency_label(urgency, lang)}\n{spoken}"
+    if urgency == "red":
+        officials.alert(case_id)   # before the voice note is made: seconds count
+    doctors.case_ready(case_id)
     await say(ch, farmer, lang, spoken, text, case_id=case_id)
     if disease:
         geo.check_outbreak(case_id)
