@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,23 @@ async def duration_seconds(path: Path) -> float:
         return float(json.loads(out)["format"]["duration"])
     except (RuntimeError, OSError, KeyError, ValueError, TypeError):
         return 0.0
+
+
+SILENCE_DB = -50.0   # quiet, far-away speech still peaks well above this
+
+
+async def is_silent(path: Path) -> bool:
+    """True when nothing was recorded. Speech-to-text can "hear" a word in pure silence (it once returned "yes"),
+    so silent recordings never reach it. Unknown (ffmpeg missing, odd file) counts as not silent."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "volumedetect", "-f", "null", "-",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, err = await proc.communicate()
+    except OSError:
+        return False
+    m = re.search(r"max_volume: (-?[\d.]+|-inf) dB", err.decode(errors="ignore"))
+    return bool(m) and (m.group(1) == "-inf" or float(m.group(1)) < SILENCE_DB)
 
 
 async def denoise_to_wav(src: Path) -> Path:

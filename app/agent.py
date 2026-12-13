@@ -112,6 +112,8 @@ You triage; you do not treat. A government vet makes the diagnosis and prescribe
   heavy bleeding, convulsions, choking, suspected poisoning, sudden death in the herd, bleeding from
   natural openings, many animals sick at once, very high fever with breathing difficulty).
 When unsure between two levels, choose the more urgent one.
+emergency_signs_in_farmers_words lists signs the backend found in what the farmer said. Cannot stand, breathing
+trouble, difficult birth, poisoning, convulsions and snake bite are always red; the others are never green.
 
 # Notifiable diseases (must be reported by law)
 Set reportable_disease when the signs fit:
@@ -141,7 +143,8 @@ languages). Pick exactly one action from allowed_actions.
   while answering.
   If, instead of yes or no, the farmer adds new facts or answers an earlier question, use confirm_facts
   again with everything you now know (farmer_confirmed = corrected).
-- give_advice: only after the farmer has said the read-back is correct (farmer_confirmed = yes).
+- give_advice: only after the farmer has said the read-back is correct (farmer_confirmed = yes). They must
+  really say yes ("yes", "right", "haan"). "I have no photo" or any other answer is not a yes: read back again.
   reply_text is spoken: the likely problem in simple words, how urgent it is, then the first-aid steps.
   Keep reply_text under 60 words, since the backend adds about 25 more and the voice note must stay
   under 40 seconds. Fill first_aid with at most four short steps, also in the farmer's language.
@@ -180,7 +183,9 @@ Whatever the action, also do these when the farmer asks, and say in reply_text t
   (and note_for_doctor_en), unless it is a new emergency, which you triage as usual.
 
 # Language
-- language is the farmer's main language. With mixed speech such as Hinglish, choose the main language
+- If reply_language in the context is not empty, the farmer is speaking that language right now: answer in it
+  (one of them) and set language to it, even if known_language or the conversation so far is in another one.
+- Otherwise language is the farmer's main language. With mixed speech such as Hinglish, choose the main language
   (Hinglish is Hindi). Bhojpuri is often transcribed as Hindi, so look at the words: "बा", "रउआ", "बानी",
   "हमार", "कइसे" mean Bhojpuri; answer in Bhojpuri.
 - Write reply_text, first_aid, condition_local and summary_text in that language and its own script,
@@ -252,6 +257,8 @@ def build_user_content(ctx: dict[str, Any], new_message: str, photos: list[Path]
         "followup_questions_already_asked": ctx.get("followups_asked", 0),
         "read_backs_already_done": ctx.get("confirm_attempts", 0),
         "stt_language_guess": ctx.get("stt_language"),
+        "reply_language": list(ctx.get("reply_language") or []),
+        "emergency_signs_in_farmers_words": ctx.get("red_flags", []),
         "farmer": ctx.get("farmer", {}),
         "case_so_far": ctx.get("case", {}),
     }

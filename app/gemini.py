@@ -30,7 +30,7 @@ class GeminiBusy(GeminiError):
     """The free-tier request limit was hit and did not clear after a short wait."""
 
 
-MAX_WAIT_SECONDS = 20.0
+MAX_WAIT_SECONDS = 4.0   # a farmer is waiting: for a longer limit, go straight to the next model
 
 
 def _retry_delay(body: dict[str, Any]) -> float | None:
@@ -145,10 +145,10 @@ async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Res
                     delay = _retry_delay(r.json())
                 except ValueError:
                     delay = None
-                delay = 10.0 if delay is None else delay
+                delay = 2.0 if delay is None else delay
                 last = f"free-tier limit reached on {model} (retry in {delay:.0f}s)"
             else:
-                delay = 3.0
+                delay = 2.0
                 last = f"{model} overloaded ({r.status_code})"
             if attempt == 1 or delay > MAX_WAIT_SECONDS:
                 break   # give up on this model; try the next one

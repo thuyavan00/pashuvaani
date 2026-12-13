@@ -339,7 +339,7 @@ def test_gemini_hears_and_thinks_in_one_request(monkeypatch, tmp_path):
     assert ch.sent[-1]["text"] == "எத்தனை நாளாக?"
 
 
-def test_free_tier_limit_says_busy_and_does_not_hand_off(monkeypatch):
+def test_free_tier_limit_says_busy_and_keeps_the_conversation_open(monkeypatch):
     async def busy(*a, **k):
         raise agent.AgentBusy("free-tier limit reached")
     monkeypatch.setattr(agent, "run_turn", busy)
@@ -348,7 +348,7 @@ def test_free_tier_limit_says_busy_and_does_not_hand_off(monkeypatch):
     run(conversation.handle(msg("மாடு சாப்பிடவில்லை", cid="app:thuyavan"), ch))
     assert "1962" in ch.sent[-1]["text"] and "பிஸியாக" in ch.sent[-1]["text"]
     case = db.one("SELECT c.* FROM cases c JOIN farmers f ON f.id=c.farmer_id WHERE f.channel_id='app:thuyavan'")
-    assert case["status"] == "gathering" and case["needs_human"] == 0      # not escalated to the doctor
+    assert case["status"] == "gathering" and case["needs_human"] == 1      # still open, and the doctor can see it
     assert db.get_conversation("app:thuyavan") is not None                 # the farmer can just speak again
 
 

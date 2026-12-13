@@ -221,7 +221,7 @@ def test_no_photo_request_in_an_emergency(monkeypatch):
     from app.channel import RecordingChannel
     from tests.test_flow import msg
     monkeypatch.setattr(config, "ASK_FOR_PHOTO", True)
-    monkeypatch.setattr(agent, "run_turn", FakeAgent([turn(action="confirm_facts", urgency="red", reply_text="Bloated, cannot stand. Right?")]))
+    monkeypatch.setattr(agent, "run_turn", FakeAgent([turn(language="en", action="confirm_facts", urgency="red", reply_text="Bloated, cannot stand. Right?")]))
     ch = RecordingChannel()
     asyncio.run(conversation.handle(msg("my cow is bloated and cannot stand", cid="app:naveen"), ch))
     assert ch.sent[-1]["text"].startswith("Bloated")

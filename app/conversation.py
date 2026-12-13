@@ -14,12 +14,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import agent, config, db, gemini, geo, languages, redflags, safety, speech
+from . import agent, config, db, gemini, geo, languages, listening, redflags, safety, speech
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
 
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+EMERGENCY_WAIT_SECONDS = 12.0
 URGENCY_RANK = {"none": 0, "green": 1, "yellow": 2, "red": 3}
 
 
@@ -71,8 +72,25 @@ def allowed_actions(conv: dict[str, Any], has_problem: bool = True) -> list[str]
     return ["ask_followup", "confirm_facts", "escalate_to_human"]
 
 
-def validate(turn: agent.TriageTurn, allowed: list[str]) -> list[str]:
+NOT_CONFIRMED = "the farmer has not said yes to the read-back; read the facts back again and ask if they are right"
+WRONG_LANGUAGE = "answer in the language the farmer is speaking now"
+
+
+def validate(turn: agent.TriageTurn, allowed: list[str], said: str | None = None, flags: list[str] | None = None,
+             reply_language: tuple[str, ...] = ()) -> list[str]:
+    """What is wrong with the AI's answer ([] = fine). `said`: the farmer's own words this turn; `flags`: the
+    emergency signs found in them without the AI; `reply_language`: what they are speaking right now."""
     problems = []
+    if turn.understood and reply_language and turn.language not in reply_language:
+        problems.append(f"{WRONG_LANGUAGE}: {' or '.join(reply_language)}")
+    if said is not None and turn.action == "give_advice" and turn.farmer_confirmed == "yes" \
+            and not listening.said_yes(said, turn.transcript_en):
+        problems.append(NOT_CONFIRMED)
+    floor = redflags.minimum_urgency(flags or [])
+    if turn.action in ("give_advice", "followup_update") and turn.followup_outcome != "improved" \
+            and URGENCY_RANK.get(turn.urgency, 0) < URGENCY_RANK[floor]:
+        problems.append(f"the farmer's own words contain emergency signs ({', '.join(flags or [])}): "
+                        f"urgency must be at least {floor}")
     if turn.action not in allowed:
         problems.append(f"action {turn.action!r} is not allowed now; choose one of {allowed}")
     if turn.action == "give_advice" and turn.farmer_confirmed != "yes":
@@ -86,6 +104,16 @@ def validate(turn: agent.TriageTurn, allowed: list[str]) -> list[str]:
     spoken = " ".join([turn.reply_text, turn.summary_text, *turn.first_aid])
     problems += [f"safety: {v}" for v in safety.violations(spoken)]
     return problems
+
+
+def farmer_words(conv: dict[str, Any], case: dict[str, Any] | None, new_text: str) -> str:
+    """The words to search for emergency signs: everything the farmer said about this problem. Once they have
+    corrected a read-back, only the corrected facts count, so "no, she can stand" is not held against them."""
+    if conv["stage"] == "followup":
+        return new_text
+    if conv.get("confirm_attempts", 0) >= 2:
+        return f"{(case or {}).get('facts_en') or ''}. {new_text}"
+    return " . ".join([*(h.get("text", "") for h in conv.get("history", []) if h.get("role") == "farmer"), new_text])
 
 
 def case_context(case: dict[str, Any] | None) -> dict[str, Any]:
@@ -225,7 +253,8 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         if not tr.text or tr.confidence < config.MIN_STT_CONFIDENCE:
             log.info("low STT confidence %.2f (%s) for %s", tr.confidence, tr.provider, msg.ext_id)
             db.save_conversation(conv)
-            await say(ch, farmer, tr.language or lang, languages.phrase("not_heard", tr.language or lang), case_id=case_id)
+            heard_lang = (tr.language if tr.text else None) or lang   # nothing heard: stay in the farmer's language
+            await say(ch, farmer, heard_lang, languages.phrase("not_heard", heard_lang), case_id=case_id)
             return
         new_text, stt_lang = tr.text, tr.language
 
@@ -263,7 +292,11 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     allowed = allowed_actions(conv, has_problem)
     if conv["history"] and conv["history"][-1].get("role") == "doctor" and "just_reply" not in allowed:
         allowed.append("just_reply")   # the farmer may be answering the doctor, not PashuVaani
+    said = "" if audio is not None or new_text.startswith(PHOTO_ONLY) else new_text
+    reply_language = listening.spoken_languages(said, stt_lang)
+    flags = redflags.red_flags(farmer_words(conv, case, new_text))
     ctx = {
+        "reply_language": reply_language, "red_flags": flags,
         "stage": conv["stage"], "allowed_actions": allowed, "followups_asked": conv["followups_asked"],
         "confirm_attempts": conv["confirm_attempts"], "stt_language": stt_lang, "history": conv["history"],
         "farmer": {"village": farmer.get("village"), "district": farmer.get("district"),
@@ -275,15 +308,26 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     }
     photos = [Path(p) for p in conv["photo_paths"] if Path(p).exists()]
 
+    # the language to use when the AI gives no answer
+    known = farmer.get("language")
+    own_lang = known if known and (not reply_language or known in reply_language) else (
+        stt_lang if stt_lang in reply_language else reply_language[0] if reply_language else stt_lang or "hi")
     turn: agent.TriageTurn | None = None
+    unconfirmed = False
     for attempt in range(2):
         try:
-            turn = await (agent.run_turn(ctx, new_text, photos, audio=audio) if audio
-                          else agent.run_turn(ctx, new_text, photos))
-        except agent.AgentBusy as e:
-            # free-tier limit: keep the conversation where it is and ask the farmer to try again
-            log.warning("AI busy: %s", e)
-            lang = farmer.get("language") or stt_lang or "hi"
+            ask = (agent.run_turn(ctx, new_text, photos, audio=audio) if audio
+                   else agent.run_turn(ctx, new_text, photos))
+            # an emergency does not wait for a slow AI: the word lists answer instead
+            turn = await (asyncio.wait_for(ask, EMERGENCY_WAIT_SECONDS) if flags else ask)
+        except (agent.AgentBusy, TimeoutError) as e:
+            log.warning("AI busy: %s", e or type(e).__name__)
+            turn = None
+            if flags:   # not "try again in a minute": red, 1962 and the doctor, now
+                break
+            # free-tier limit: keep the conversation where it is, ask the farmer to try again, tell the doctor
+            lang = own_lang
+            db.update_case(case_id, needs_human=1)
             db.save_conversation(conv)
             await say(ch, farmer, lang, languages.phrase("busy", lang), case_id=case_id)
             return None
@@ -291,13 +335,31 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             log.error("agent error: %s", e)
             turn = None
             break
-        problems = validate(turn, allowed)
+        heard = turn.heard_text if audio is not None else said
+        if audio is not None:   # the AI did the listening, so the words are only known now
+            flags = redflags.red_flags(farmer_words(conv, case, heard))
+            reply_language = listening.spoken_languages(heard)
+        if turn.transcript_en:   # the English translation catches dialect words the lists do not know
+            flags = list(dict.fromkeys([*flags, *redflags.red_flags(turn.transcript_en)]))
+        problems = validate(turn, allowed, heard, flags, reply_language)
+        if attempt == 1 and all(p.startswith(WRONG_LANGUAGE) for p in problems):
+            problems = []   # a good answer in the wrong language is better than no answer
         if not problems:
             break
+        unconfirmed = problems == [NOT_CONFIRMED]
         log.warning("agent turn rejected (attempt %d): %s", attempt + 1, problems)
         ctx["correction"] = "Your previous answer was rejected: " + "; ".join(problems) + ". Answer again."
         turn = None if attempt == 1 else turn
-    lang = languages.normalize(turn.language if turn else (stt_lang or farmer.get("language")))
+    lang = languages.normalize(turn.language if turn else own_lang)
+    if turn is None and unconfirmed and conv["confirm_attempts"] < config.MAX_CONFIRM_ATTEMPTS and conv["history"]:
+        # the AI insists on advising without a yes: repeat the read-back ourselves
+        conv["confirm_attempts"] += 1
+        readback = next((h["text"] for h in reversed(conv["history"]) if h["role"] == "pashuvaani"), "")
+        conv["history"].append({"role": "farmer", "text": new_text})
+        conv["history"].append({"role": "pashuvaani", "text": readback})
+        db.save_conversation(conv)
+        await say(ch, farmer, lang, readback, case_id=case_id)
+        return None
 
     if msg_id and turn:
         db.execute("UPDATE messages SET translation_en=?, language=? WHERE id=?", (turn.transcript_en, lang, msg_id))
@@ -321,14 +383,24 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             db.add_note(farmer["id"], case_id, vet["id"] if vet else None,
                         turn.note_for_doctor.strip() or turn.note_for_doctor_en.strip(), turn.note_for_doctor_en.strip())
 
+    if turn is not None and case and case.get("needs_human") and case.get("status") in ("gathering", "confirming", "info"):
+        db.update_case(case_id, needs_human=0)   # it was flagged only because the AI was busy; it works again
+
+    # An emergency is on the doctor's list as red from the first message, not only once the farmer confirms.
+    if turn is not None and conv["stage"] != "followup" and turn.action in ("ask_followup", "confirm_facts"):
+        if turn.urgency == "red" or redflags.minimum_urgency(flags) == "red":
+            db.update_case(case_id, urgency="red")
+        elif turn.farmer_confirmed == "corrected" and (case or {}).get("urgency") == "red":
+            db.update_case(case_id, urgency=None)   # the farmer corrected what made it an emergency
+
     # ---- act
     if turn is None or turn.action == "escalate_to_human":
-        await _escalate(ch, farmer, conv, lang, turn, heard=new_text)
+        await _escalate(ch, farmer, conv, lang, turn, heard=new_text, flags=flags)
         return turn
 
     photo_asked = any(PHOTO_ASKED in h.get("text", "") for h in conv["history"])
     if (config.ASK_FOR_PHOTO and turn.action == "confirm_facts" and not conv["photo_paths"] and not photo_asked
-            and turn.urgency != "red" and not redflags.red_flags(new_text)):
+            and turn.urgency != "red" and not flags):
         # Before reading the facts back, ask once for a photo: it helps the AI and the doctor. The farmer may
         # send one or say they cannot; the next turn then reads the facts back. Emergencies are not delayed.
         ask = languages.phrase("ask_photo", lang)
@@ -365,7 +437,10 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         conv["history"].append({"role": "pashuvaani", "text": turn.reply_text})
         db.update_case(case_id, status="confirming", facts_en=turn.facts_readback_en)
         db.save_conversation(conv)
-        await say(ch, farmer, lang, with_photo_note(turn.reply_text, turn, lang), case_id=case_id)
+        spoken = with_photo_note(turn.reply_text, turn, lang)
+        if (turn.urgency == "red" or redflags.minimum_urgency(flags) == "red") and "1962" not in spoken:
+            spoken += " " + languages.phrase("call_1962", lang)   # never wait for the "yes" to say this
+        await say(ch, farmer, lang, spoken, case_id=case_id)
         return turn
 
     if turn.action == "give_advice":
@@ -438,7 +513,7 @@ def _record_facts(case_id: int, farmer: dict[str, Any], turn: agent.TriageTurn) 
 
 
 async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], lang: str,
-                    turn: agent.TriageTurn | None, heard: str = "") -> None:
+                    turn: agent.TriageTurn | None, heard: str = "", flags: list[str] | None = None) -> None:
     """Unsure after two read-backs, a safety failure, or an agent error: yellow + human handoff.
     Without an AI answer, the farmer's own words are still checked for emergency signs (app/redflags.py):
     those cases become red and the farmer is told to call 1962 now."""
@@ -446,10 +521,11 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
     case = db.get_case(case_id) or {}
     urgency = turn.urgency if turn and URGENCY_RANK.get(turn.urgency, 0) >= URGENCY_RANK["yellow"] else "yellow"
     disease = turn.reportable_disease if turn and turn.reportable_disease != "none" else None
-    flags: list[str] = []
+    flags = flags or []
+    if turn is not None and redflags.minimum_urgency(flags) == "red":
+        urgency = "red"
     if turn is None:   # no AI answer: fall back to the word lists
-        said = " ".join([*(h.get("text", "") for h in conv.get("history", []) if h.get("role") == "farmer"), heard])
-        flags = redflags.red_flags(said)
+        said = farmer_words(conv, case, heard)
         disease = disease or (None if redflags.reportable(said) == "none" else redflags.reportable(said))
         if flags:
             urgency = "red"
@@ -462,7 +538,7 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
     vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
     if vet and vet.get("phone"):
         spoken += " " + languages.phrase("nearest_vet", lang, name=vet["name"], phone=vet["phone"])
-    if flags:
+    if urgency == "red":
         spoken += " " + languages.phrase("call_1962", lang)
     extra = {"symptoms_en": flags} if flags and not case.get("symptoms_en") else {}
     db.update_case(case_id, status="escalated", urgency=urgency, needs_human=1, nearest_vet=vet,

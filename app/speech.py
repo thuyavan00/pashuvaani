@@ -171,6 +171,8 @@ async def transcribe(src: Path, lang_hint: str | None = None) -> Transcription:
     duration = await audio.duration_seconds(src)
     if duration and duration < config.MIN_AUDIO_SECONDS:
         return Transcription("", languages.normalize(lang_hint), 0.0, "too_short", duration)
+    if await audio.is_silent(src):
+        return Transcription("", languages.normalize(lang_hint), 0.0, "silent", duration)
     try:
         wav = await audio.denoise_to_wav(src)
     except RuntimeError as e:

@@ -53,7 +53,7 @@ CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
 # Behaviour
 FOLLOWUP_DELAY_SECONDS = int(_env("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
 CONVERSATION_TIMEOUT_SECONDS = int(_env("CONVERSATION_TIMEOUT_SECONDS", str(24 * 3600)))
-MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "1.2"))
+MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "0.4"))   # a spoken "yes" is about 0.5-1 s
 MIN_STT_CONFIDENCE = float(_env("MIN_STT_CONFIDENCE", "0.45"))
 MAX_FOLLOWUP_QUESTIONS = 2
 ASK_FOR_PHOTO = _env("ASK_FOR_PHOTO", "1") == "1"   # ask once for a photo before reading the facts back
