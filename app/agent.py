@@ -358,24 +358,38 @@ async def run_turn(ctx: dict[str, Any], new_message: str, photos: list[Path],
         try:
             data = await gemini.generate_json(SYSTEM_PROMPT, parts, SCHEMA)
             return TriageTurn.model_validate(data)
-        except gemini.GeminiBusy as e:
-            raise AgentBusy(str(e)) from e
-        except gemini.GeminiError as e:
-            raise AgentError(f"gemini: {e}") from e
-        except ValidationError as e:
+        except (gemini.GeminiError, ValidationError) as e:
+            # every Gemini model busy or unreachable: Claude answers instead, when its key is set. Only for
+            # text (Sarvam has already turned the voice note into words); if Claude fails too, the farmer
+            # hears what they would have heard without it.
+            if audio is None and os.getenv("ANTHROPIC_API_KEY"):
+                try:
+                    log.warning("Gemini failed (%s); asking Claude instead", e)
+                    return await _claude_turn(ctx, new_message, photos, effort=config.CLAUDE_FALLBACK_EFFORT)
+                except AgentError as ce:
+                    log.warning("Claude fallback failed too: %s", ce)
+            if isinstance(e, gemini.GeminiBusy):
+                raise AgentBusy(str(e)) from e
+            if isinstance(e, gemini.GeminiError):
+                raise AgentError(f"gemini: {e}") from e
             raise AgentError(f"invalid structured output: {e}") from e
+    return await _claude_turn(ctx, new_message, photos)
+
+
+async def _claude_turn(ctx: dict[str, Any], new_message: str, photos: list[Path],
+                       effort: str | None = None) -> TriageTurn:
     try:
-        resp = await client().beta.messages.create(
+        resp = await client().with_options(timeout=config.CLAUDE_TIMEOUT, max_retries=1).beta.messages.create(
             model=config.CLAUDE_MODEL,
             max_tokens=16000,
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
             system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
-            output_config={"effort": config.CLAUDE_EFFORT,
+            output_config={"effort": effort or config.CLAUDE_EFFORT,
                            "format": {"type": "json_schema", "schema": SCHEMA}},
             messages=[{"role": "user", "content": build_user_content(ctx, new_message, photos)}],
         )
-    except anthropic.APIConnectionError as e:
+    except anthropic.APIConnectionError as e:   # timeouts included
         raise AgentError(f"network: {e}") from e
     except anthropic.RateLimitError as e:
         raise AgentError("rate limited") from e

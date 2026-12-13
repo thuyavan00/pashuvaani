@@ -383,7 +383,7 @@ def test_gemini_waits_and_retries_once_on_rate_limit(monkeypatch):
     with pytest.raises(gemini.GeminiBusy):
         run(gemini.generate_json("sys", [{"text": "hi"}], {"type": "object", "properties": {}}))
 
-    # Google overloaded (503) on the main model -> retry, then the lighter fallback model answers
+    # Google overloaded (503) on the main model -> straight to the next model, no waiting
     monkeypatch.setattr(config, "GEMINI_MODEL", "main-model")
     monkeypatch.setattr(config, "GEMINI_FALLBACK_MODEL", "lite-model")
     hits = []
@@ -396,7 +396,7 @@ def test_gemini_waits_and_retries_once_on_rate_limit(monkeypatch):
                                                          "content": {"parts": [{"text": '{"ok": true}'}]}}]})
     monkeypatch.setattr(gemini.httpx, "AsyncClient", lambda *a, **k: real(transport=httpx.MockTransport(overloaded_main)))
     assert run(gemini.generate_json("sys", [{"text": "hi"}], {"type": "object", "properties": {"ok": {"type": "boolean"}}})) == {"ok": True}
-    assert hits == ["main-model:generateContent", "main-model:generateContent", "lite-model:generateContent"]
+    assert hits == ["main-model:generateContent", "lite-model:generateContent"]
 
 
 def _both_keys(monkeypatch):

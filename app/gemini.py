@@ -7,10 +7,12 @@ Structured output uses Gemini's `responseSchema` (an OpenAPI subset), converted 
 from __future__ import annotations
 
 import asyncio
+import time
 import base64
 import json
 import logging
 import mimetypes
+import os
 from pathlib import Path
 from typing import Any
 
@@ -121,10 +123,25 @@ async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Res
     5xx = Google overloaded, timeout/network = Google too slow. All of these are temporary, so they end in
     GeminiBusy (the farmer hears "busy, speak again") rather than a hand-off to the vet."""
     models = [config.GEMINI_MODEL]
-    if config.GEMINI_FALLBACK_MODEL and config.GEMINI_FALLBACK_MODEL != config.GEMINI_MODEL:
-        models.append(config.GEMINI_FALLBACK_MODEL)
+    for m in (config.GEMINI_FALLBACK_MODEL or "").split(","):
+        if m.strip() and m.strip() not in models:
+            models.append(m.strip())
     last = ""
-    for model in models:
+    # Google's "high demand" comes and goes within seconds: after every model has refused once, go round
+    # once more (only 503s, not used-up keys), within about 35 seconds in all
+    start = time.monotonic()
+    first_round = list(models)
+    models = first_round + first_round
+    for i, model in enumerate(models):
+        if i >= len(first_round):
+            if os.getenv("ANTHROPIC_API_KEY"):
+                break   # Claude is the next backup: no need to keep the farmer waiting for a second round
+            if "overloaded" not in last and "network" not in last:
+                break   # a used-up key does not come back in seconds
+            if time.monotonic() - start > 35:
+                break
+            if i == len(first_round):
+                await asyncio.sleep(1.5)
         mbody = body
         for attempt in range(2):
             try:
@@ -147,9 +164,11 @@ async def _post_with_fallback(body: dict[str, Any], timeout: float) -> httpx.Res
                     delay = None
                 delay = 2.0 if delay is None else delay
                 last = f"free-tier limit reached on {model} (retry in {delay:.0f}s)"
-            else:
-                delay = 2.0
+            else:   # Google overloaded: another model answers sooner than waiting for this one
                 last = f"{model} overloaded ({r.status_code})"
+                if model != models[-1]:
+                    break
+                delay = 2.0
             if attempt == 1 or delay > MAX_WAIT_SECONDS:
                 break   # give up on this model; try the next one
             log.warning("Gemini: %s; waiting %.0fs and retrying", last, delay)

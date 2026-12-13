@@ -48,11 +48,17 @@ _ENV_GEMINI_KEY = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY", "")
 # Flash-Lite answers in 1-3 s; full Flash is often overloaded on the free tier (60 s timeouts, 503s), so it is
 # only the backup. GEMINI_THINKING: how much the model thinks before answering (minimal/low/medium/high, "" = model default).
 GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-flash-lite-latest")
-GEMINI_FALLBACK_MODEL = _env("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")  # used when the main one is busy
+# used in order when the main one is busy (comma-separated). Different model versions run on separate capacity at
+# Google, so when one is overloaded ("503 high demand") the next usually answers in about a second.
+GEMINI_FALLBACK_MODEL = _env("GEMINI_FALLBACK_MODEL",
+                             "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-latest")
 GEMINI_THINKING = _env("GEMINI_THINKING", "low")
 GEMINI_TIMEOUT = float(_env("GEMINI_TIMEOUT", "12"))   # seconds per model before trying the next one
 CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-opus-5-5")
 CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
+# Claude as the backup brain when every Gemini model is busy: low effort, so the farmer is not kept waiting
+CLAUDE_FALLBACK_EFFORT = _env("CLAUDE_FALLBACK_EFFORT", "low")
+CLAUDE_TIMEOUT = float(_env("CLAUDE_TIMEOUT", "25"))
 
 # Behaviour
 FOLLOWUP_DELAY_SECONDS = int(_env("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
