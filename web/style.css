@@ -817,3 +817,19 @@ a.li:hover .v { text-decoration: underline; text-underline-offset: 3px; }
 .chat-apps .ca-status { margin-top: 12px; font-size: 14px; color: var(--ink-2); }
 .chat-apps .ca-status.on { color: #15803d; font-weight: 600; }
 .chat-apps .ca-code img { width: 200px; height: 200px; }
+
+/* guideline citations on a case */
+.sources { display: grid; gap: 14px; }
+.source blockquote { margin: 6px 0; padding: 6px 12px; border-left: 3px solid var(--line, #ddd); color: var(--muted, #555); font-style: italic; }
+.source a { text-decoration: underline; }
+
+/* closed cases: still listed, quieter */
+.case.is-closed { opacity: .62; }
+.case.is-closed:hover { opacity: .9; }
+.badge.tg { background: #e4f3fd; color: #1c6fb8; }
+.handling .row a { color: inherit; }
+.followup-pick { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.followup-pick select { font: inherit; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line, #e1e6f0); background: #fff; color: var(--ink, #1d2430); }
+.close-why { display: grid; gap: 6px; }
+.close-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.close-btns .btn { padding: 8px 6px; font-size: 12.5px; justify-content: center; }

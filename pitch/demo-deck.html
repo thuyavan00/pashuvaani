@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PashuVaani: live demo deck (2-3 minutes)</title>
+<style>
+  @page { size: 13.333in 7.5in; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", "Nirmala UI", system-ui, sans-serif; color: #1d2430; background: #fff; }
+  .slide { width: 13.333in; height: 7.5in; padding: 0.7in 0.9in 0.6in; position: relative; overflow: hidden;
+           page-break-after: always; break-after: page; display: flex; flex-direction: column;
+           background: linear-gradient(135deg, #f6f8fc 0%, #eef2fb 55%, #f3eefb 100%); }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .kicker { font-size: 13pt; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #5b4bc4; margin-bottom: 10px; }
+  .kicker .t { color: #8a93a3; font-weight: 500; letter-spacing: .04em; text-transform: none; margin-left: 10px; }
+  h1 { font-size: 36pt; line-height: 1.1; font-weight: 700; letter-spacing: -.01em; margin-bottom: 26px; max-width: 11.4in; }
+  h2 { font-size: 16pt; font-weight: 700; margin-bottom: 6px; color: #1d2430; }
+  p, li { font-size: 14.5pt; line-height: 1.4; color: #3a4352; }
+  b { color: #1d2430; }
+  .grid { display: grid; gap: 20px; align-content: start; }
+  .g2 { grid-template-columns: 1fr 1fr; } .g3 { grid-template-columns: 1fr 1fr 1fr; }
+  .card { background: rgba(255,255,255,.9); border: 1px solid #e1e6f0; border-radius: 18px; padding: 18px 22px; }
+  .card p { font-size: 13pt; line-height: 1.38; }
+  .num { font-size: 38pt; font-weight: 700; color: #5b4bc4; line-height: 1.05; }
+  .num-l { font-size: 13.5pt; color: #3a4352; margin-top: 6px; }
+  .foot { position: absolute; left: .9in; right: .9in; bottom: .3in; display: flex; justify-content: space-between; font-size: 10pt; color: #8a93a3; }
+  .src { font-size: 10.5pt; color: #6b7484; margin-top: 14px; }
+
+  /* title */
+  .title { background: linear-gradient(135deg, #2b2266 0%, #4a3bb0 60%, #6c5ad6 100%); color: #fff; justify-content: center; }
+  .title h1 { color: #fff; font-size: 50pt; margin-bottom: 14px; max-width: none; }
+  .title p { color: #e4e0ff; font-size: 21pt; max-width: 10.4in; }
+  .title .pills { display: flex; gap: 10px; margin-top: 34px; flex-wrap: wrap; }
+  .title .pill { font-size: 13pt; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.3);
+                 border-radius: 999px; padding: 6px 16px; }
+  .title .foot { color: #b9b0f2; }
+
+  /* demo slides: two devices side by side */
+  .demo h1, .dh1 { } .demo { display: grid; grid-template-columns: 1.05fr 1fr; gap: 26px; flex: 1; min-height: 0; }
+  .device { background: #fff; border: 1px solid #dfe3ee; border-radius: 22px; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 9px;
+            box-shadow: 0 10px 30px rgba(43,34,102,.08); }
+  .device .who { font-size: 11pt; font-weight: 700; color: #6b7484; letter-spacing: .05em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+  .device .who .dot { width: 9px; height: 9px; border-radius: 50%; background: #2aabee; }
+  .b { max-width: 92%; border-radius: 12px; padding: 6px 10px; font-size: 12pt; line-height: 1.3; }
+  .b.me { align-self: flex-end; background: #e6f6dd; }
+  .b.bot { align-self: flex-start; background: #f1f3f8; }
+  .b.red { background: #fde9e7; border: 1px solid #f3b8b1; }
+  .b small { display: block; color: #4a5363; font-size: 10.5pt; margin-top: 1px; }
+  .b .v { font-weight: 600; color: #2b86e0; }
+  .cardmsg { align-self: stretch; border: 1px solid #e1e6f0; border-radius: 14px; padding: 10px 12px; font-size: 11.5pt; line-height: 1.38; background: #fbfcfe; }
+  .cardmsg .hd { font-weight: 700; }
+  .cardmsg .cite { margin-top: 6px; padding: 6px 9px; border-left: 3px solid #ee8a1c; background: #fff8ef; color: #5a3a0d; font-size: 10.5pt; }
+  .btns { display: flex; gap: 6px; } .btns span { flex: 1; text-align: center; font-size: 11pt; font-weight: 600; border-radius: 9px; padding: 6px; background: #eef0fb; color: #3d2fa5; }
+  .watch { display: flex; flex-direction: column; gap: 10px; }
+  .watch .w { display: flex; gap: 12px; align-items: flex-start; }
+  .watch .k { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #5b4bc4; color: #fff; font-weight: 700; font-size: 13pt;
+              display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+  .watch p { font-size: 13.5pt; }
+  .say { margin-top: 14px; font-size: 13.5pt; color: #2b2266; font-weight: 600; background: #ece8ff; border-radius: 12px; padding: 10px 14px; }
+  .redk { color: #c23b3b; } .redk .k { background: #c23b3b; }
+
+  /* architecture */
+  .arch img { width: 100%; border-radius: 14px; border: 1px solid #e1e6f0; }
+
+  /* built */
+  .built .card h2 { font-size: 14.5pt; } .built .card p { font-size: 12.2pt; }
+  .ic { font-size: 20pt; margin-bottom: 4px; }
+  .close { background: linear-gradient(135deg, #2b2266 0%, #4a3bb0 70%); }
+  .close h1, .close b { color: #fff; } .close p { color: #e4e0ff; } .close .foot { color: #b9b0f2; }
+  .close .card { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.25); }
+  .close .card h2 { color: #fff; } .close .num { color: #fff; } .close .num-l { color: #d9d3ff; }
+</style>
+</head>
+<body>
+
+<!-- 1 · title · 10 s -->
+<section class="slide title">
+  <div class="kicker" style="color:#cfc8ff">PashuVaani</div>
+  <h1>A vet helpline you just talk to</h1>
+  <p>A voice note about a sick animal, in the farmer's own language. PashuVaani asks, gives safe first aid by voice, and puts the case in front of a vet, who answers back in that language.</p>
+  <div class="pills">
+    <span class="pill">Live on Telegram (WhatsApp-ready)</span>
+    <span class="pill">Tested in Tamil &amp; English · 7 more built in</span>
+    <span class="pill">Doctors on their phones</span>
+    <span class="pill">Official guidelines, cited</span>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>1</span></div>
+</section>
+
+<!-- 2 · problem · 15 s -->
+<section class="slide">
+  <div class="kicker">The problem <span class="t">≈ 15 s</span></div>
+  <h1>A sick cow, a vet far away, and a farmer who speaks, not types</h1>
+  <div class="grid g3" style="margin-bottom:22px">
+    <div class="card"><div class="num">535.78 M</div><div class="num-l">livestock in India (20th Livestock Census, 2019)</div></div>
+    <div class="card"><div class="num">24%</div><div class="num-l">of the world's milk comes from India, the largest producer (FAOSTAT, 2021-22)</div></div>
+    <div class="card"><div class="num" style="font-size:30pt">Late, by phone</div><div class="num-l">the vet hears of the case late, with no details, in a language they may not share</div></div>
+  </div>
+  <p>A wrong or late guess costs a dead or dry animal: months of income for a small farmer.</p>
+  <p class="src">Figures as quoted by ICAR's "Animal Husbandry" note, citing DAHD's 20th Livestock Census and FAOSTAT.</p>
+  <div class="foot"><span>PashuVaani</span><span>2</span></div>
+</section>
+
+<!-- 3 · live demo: emergency · 30 s -->
+<section class="slide">
+  <div class="kicker">Live demo 1 · an emergency <span class="t">≈ 30 s · laptop = farmer, phone = doctor</span></div>
+  <h1 style="font-size:32pt">Emergency words: help in seconds, no read-back</h1>
+  <div class="demo">
+    <div class="grid" style="grid-template-columns:1fr 1fr; gap:14px">
+      <div class="device">
+        <div class="who"><span class="dot"></span>Farmer · Telegram</div>
+        <div class="b me"><span class="v">🎤 0:06</span><small>"என் மாட்டுக்கு மூக்கிலிருந்து ரத்தம் வருது" · my cow is bleeding from her nose</small></div>
+        <div class="b bot red"><span class="v">🔊 0:12</span><small>"This is an emergency. The doctors have it now. Call 1962 for the animal ambulance."</small></div>
+      </div>
+      <div class="device">
+        <div class="who"><span class="dot"></span>Doctor · Telegram</div>
+        <div class="cardmsg"><div class="hd">🔴 Emergency · Case #31</div>🐄 Cow · 🩺 Bleeding from nose<br>👨‍🌾 Naveen · 📞 +91 …<br>📍 map link</div>
+        <div class="btns"><span>✅ Accept</span><span>Pass</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="watch redk">
+        <div class="w"><span class="k">1</span><p><b>No "is this correct?"</b> Our own word lists in 9 languages catch it before the AI answers.</p></div>
+        <div class="w"><span class="k">2</span><p><b>"Call 1962" is fixed text</b>, never AI text, in the farmer's language.</p></div>
+        <div class="w"><span class="k">3</span><p><b>Every doctor's phone buzzes at once</b> (and the district officer). First to accept takes it.</p></div>
+        <div class="w"><span class="k">4</span><p><b>Works with the AI switched off.</b></p></div>
+      </div>
+      <div class="say">Then the doctor taps Close case → Referred. Every case has a number and a clear end.</div>
+    </div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>3</span></div>
+</section>
+
+<!-- 4 · live demo: medium case · 75 s -->
+<section class="slide">
+  <div class="kicker">Live demo 2 · a sick cow, not an emergency <span class="t">≈ 75 s</span></div>
+  <h1 style="font-size:32pt">Asks like a vet, advises safely, then a doctor steps in</h1>
+  <div class="demo">
+    <div class="grid" style="grid-template-columns:1fr 1fr; gap:14px">
+      <div class="device">
+        <div class="who"><span class="dot"></span>Farmer · Telegram</div>
+        <div class="b me"><span class="v">🎤</span><small>"Lakshmi has lumps on her face"</small></div>
+        <div class="b bot"><span class="v">🔊</span><small>"How many days? Is she eating? Please send a photo."</small></div>
+        <div class="b me"><span class="v">🎤 + 📷</span><small>"A week, eating less"</small></div>
+        <div class="b bot"><span class="v">🔊</span><small>"You said … right?" → "Yes" → likely lumpy skin, yellow: keep her apart, shade, water</small></div>
+        <div class="b bot"><span class="v">🔊 Doctor, in Tamil</span><small>"Keep her separate, I'll visit tomorrow"</small></div>
+      </div>
+      <div class="device">
+        <div class="who"><span class="dot"></span>Doctor · Telegram</div>
+        <div class="cardmsg"><div class="hd">🟡 Case #32 · Lakshmi (cow)</div>🩺 Lumpy skin disease<br>📝 Lumps on face 1 week, eating less
+          <div class="cite">📚 WOAH LSD farmer poster, p. 1<br>FAO LSD Field Manual, p. 22 · 🔗 opens the page</div></div>
+        <div class="btns"><span>✅ Accept</span></div>
+        <div class="b me" style="max-width:100%"><span class="v">🎤 English</span><small>"Keep her separate, I'll visit tomorrow"</small></div>
+      </div>
+    </div>
+    <div>
+      <div class="watch">
+        <div class="w"><span class="k">1</span><p><b>At most two questions, and a photo.</b> Then it reads the facts back; advice only after a real "yes".</p></div>
+        <div class="w"><span class="k">2</span><p><b>Safe first aid only.</b> No medicine names or doses, ever: a vet prescribes.</p></div>
+        <div class="w"><span class="k">3</span><p><b>The doctor sees where the advice came from:</b> the official PDF and page, from 12 government, FAO and WOAH manuals.</p></div>
+        <div class="w"><span class="k">4</span><p><b>The doctor speaks English, the farmer hears Tamil.</b> Photos and answers flow both ways.</p></div>
+      </div>
+      <div class="say">The doctor can set ⏰ a check-in: PashuVaani asks the farmer how Lakshmi is, and the answer comes back to the doctor.</div>
+    </div>
+  </div>
+  <div class="foot"><span>PashuVaani</span><span>4</span></div>
+</section>
+
+<!-- 5 · architecture · 20 s -->
+<section class="slide arch" style="padding:0.32in 0.5in 0.4in">
+  <img src="PashuVaani-architecture.png" alt="PashuVaani architecture">
+</section>
+
+<!-- 6 · what is built · 20 s -->
+<section class="slide close">
+  <div class="kicker" style="color:#cfc8ff">Working today <span class="t" style="color:#b9b0f2">≈ 20 s</span></div>
+  <h1>Gemini is one step. Everything around it is ours</h1>
+  <div class="grid g3 built">
+    <div class="card"><div class="ic">🚨</div><h2>Emergency words</h2><p>Word lists in 9 languages (tested live in Tamil and English, the rest by automated tests). The AI cannot lower a red case.</p></div>
+    <div class="card"><div class="ic">🔢</div><h2>One animal, one case</h2><p>"Same animal or a new one?" Close with a reason. Questions about old cases are answered, not re-triaged.</p></div>
+    <div class="card"><div class="ic">📚</div><h2>Cited advice</h2><p>2,164 passages from 12 official manuals, searched locally: no extra AI cost.</p></div>
+    <div class="card"><div class="ic">👩‍⚕️</div><h2>Doctors on Telegram</h2><p>First accept wins, two cases at once, Reply to answer, case history, ⏰ check-ins.</p></div>
+    <div class="card"><div class="ic">🛡️</div><h2>Built to stay up</h2><p>Backup keys, fallback model, four speech providers. Postgres for records.</p></div>
+    <div class="card"><div class="num">232</div><div class="num-l">automated tests</div></div>
+  </div>
+  <p style="margin-top:22px; font-size:16pt">Free for farmers. Dairy cooperatives first: a sick cow is lost milk for them, and their milk centre is our way in.</p>
+  <div class="foot"><span>PashuVaani</span><span>6</span></div>
+</section>
+
+</body>
+</html>

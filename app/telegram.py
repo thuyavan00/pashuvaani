@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,7 @@ LANG_CHOICES = [("ta", "தமிழ்"), ("hi", "हिन्दी")]
 
 
 # buttons on a doctor's or an official's cards: accept, pass, read the chat, hear the farmer, "I am calling"
-STAFF_BUTTONS = ("acc:", "pass:", "chat:", "hear:", "call:")
+STAFF_BUTTONS = ("acc:", "pass:", "chat:", "hear:", "call:", "close:", "sw:", "fu:", "fuat:")
 
 
 def parse(update: dict[str, Any]) -> dict[str, Any] | None:
@@ -74,6 +75,8 @@ def parse(update: dict[str, Any]) -> dict[str, Any] | None:
         chat = (cb.get("message") or {}).get("chat") or {}
         data = str(cb.get("data", ""))
         kind = ("set_lang" if data.startswith("lang:") else
+                "which_case" if data.startswith("which:") else   # the farmer: "same animal" or "new animal"
+                "past_case" if data.startswith("past:") else     # the farmer: "<animal>'s last case" or "new problem"
                 "doctor_cb" if data.startswith(STAFF_BUTTONS) else "show_text")
         return {"kind": kind, "channel_id": f"{PREFIX}{chat.get('id')}", "callback_id": cb.get("id"),
                 "data": cb.get("data", ""), "reply_to": (cb.get("message") or {}).get("message_id"),
@@ -89,6 +92,11 @@ def parse(update: dict[str, Any]) -> dict[str, Any] | None:
         "lang": _LANG_HINT.get(str(frm.get("language_code", ""))[:2]),
         "text": msg.get("caption"),
     }
+    # a doctor answering with Telegram's Reply: the case number in the message they replied to picks the case
+    replied = msg.get("reply_to_message") or {}
+    m = re.search(r"#(\d+)", replied.get("text") or replied.get("caption") or "")
+    if m:
+        out["reply_case"] = int(m.group(1))
     if "voice" in msg or "audio" in msg:
         out.update(kind="audio", file_id=(msg.get("voice") or msg["audio"])["file_id"])
     elif "photo" in msg:
@@ -292,6 +300,24 @@ class TelegramChannel:
                 await self.send_text(fcid, " / ".join(languages.phrase("choose_language", c) for c, _ in LANG_CHOICES),
                                      reply_markup={"inline_keyboard": [[{"text": name, "callback_data": f"lang:{code}"}
                                                                         for code, name in LANG_CHOICES]]})
+                return
+            if p["kind"] == "past_case":
+                try:
+                    await self._call("answerCallbackQuery", json={"callback_query_id": p["callback_id"]})
+                    await self._call("editMessageReplyMarkup", json={"chat_id": chat_id_of(cid),
+                                                                     "message_id": p["reply_to"]})
+                except Exception:
+                    pass
+                await conversation.choose_past(fcid, p["data"].split(":", 1)[1], self)
+                return
+            if p["kind"] == "which_case":   # "same animal" / "new animal" under "this animal, or a new one?"
+                try:
+                    await self._call("answerCallbackQuery", json={"callback_query_id": p["callback_id"]})
+                    await self._call("editMessageReplyMarkup", json={"chat_id": chat_id_of(cid),
+                                                                     "message_id": p["reply_to"]})
+                except Exception:
+                    pass
+                await conversation.choose_case(fcid, "new" if p["data"] == "which:new" else "case", self)
                 return
             if p["kind"] == "set_lang":
                 code = p["data"].split(":", 1)[1]

@@ -22,6 +22,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(_env("PASHUVAANI_DATA_DIR", BASE_DIR / "data"))
 MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = Path(_env("PASHUVAANI_DB", DATA_DIR / "pashuvaani.db"))
+# Postgres, e.g. postgresql://pashuvaani:<password>@127.0.0.1:5432/pashuvaani. Unset: the SQLite file above.
+DATABASE_URL = _env("DATABASE_URL", "")
+# tests never touch DATABASE_URL: they use this (dropped and made again for every test) or a temporary SQLite file
+TEST_DATABASE_URL = _env("TEST_DATABASE_URL", "")
 
 # Speech
 _ENV_SARVAM_KEY = _env("SARVAM_API_KEY", "")
@@ -54,6 +58,11 @@ CLAUDE_EFFORT = _env("CLAUDE_EFFORT", "medium")
 FOLLOWUP_DELAY_SECONDS = int(_env("FOLLOWUP_DELAY_SECONDS", str(48 * 3600)))
 # a finished case is offered to every doctor linked on Telegram; the first to accept takes it
 OFFER_TIMEOUT_SECONDS = int(_env("OFFER_TIMEOUT_SECONDS", "300"))
+# a case with no message at all for this many days is closed as "no reply" (app/lifecycle.py)
+CASE_AUTO_CLOSE_DAYS = int(_env("CASE_AUTO_CLOSE_DAYS", "7"))
+# the farmer's message counts as an answer to the doctor when it comes this soon after the last word on the
+# case; later, or about another animal, PashuVaani asks "this animal, or a new one?"
+REPLY_WINDOW_SECONDS = int(_env("REPLY_WINDOW_SECONDS", str(20 * 60)))
 CONVERSATION_TIMEOUT_SECONDS = int(_env("CONVERSATION_TIMEOUT_SECONDS", str(24 * 3600)))
 MIN_AUDIO_SECONDS = float(_env("MIN_AUDIO_SECONDS", "0.4"))   # a spoken "yes" is about 0.5-1 s
 MIN_STT_CONFIDENCE = float(_env("MIN_STT_CONFIDENCE", "0.45"))

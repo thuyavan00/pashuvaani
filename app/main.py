@@ -14,7 +14,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadF
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, conversation, db, doctors, messaging, officials, qr, seed, speech
+from . import config, conversation, db, doctors, guidelines, messaging, officials, qr, seed, speech
 from .channel import AppChannel, InboundMessage
 from .webapi import _messages, media_router, router as api_router
 
@@ -29,6 +29,7 @@ WEB_DIR = config.BASE_DIR / "web"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.connect()
+    guidelines.warm_up()   # build or load the guideline search index in the background
     if seed.seed():
         log.info("created the farmers and the doctor")
         if config.DEMO_ON_FIRST_START:
@@ -327,6 +328,8 @@ async def run_followups():
 # ---------------------------------------------------------------- web app
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+# the official guideline PDFs, so a doctor can open a cited page (/guidelines/<file>.pdf#page=34)
+app.mount("/guidelines", StaticFiles(directory=config.BASE_DIR / "guidelines"), name="guidelines")
 
 
 @app.get("/")

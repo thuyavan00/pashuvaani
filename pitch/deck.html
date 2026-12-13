@@ -44,6 +44,18 @@
   .ask .card { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.25); }
   .ask li::before { background: #cfc8ff; }
   .ask .foot { color: #b9b0f2; }
+  .lc { display: flex; align-items: stretch; gap: 10px; margin-bottom: 14px; }
+  .lc .st { flex: 1; background: #fff; border: 1.5px solid #d9def0; border-radius: 14px; padding: 12px 14px; }
+  .lc .st b { display: block; font-size: 14pt; color: #2b2266; margin-bottom: 4px; }
+  .lc .st span { font-size: 11.5pt; color: #4a5363; line-height: 1.3; display: block; }
+  .lc .ar { align-self: center; font-size: 20pt; color: #7a6fd0; }
+  .lc .em { border-color: #e9a3a3; background: #fff6f5; } .lc .em b { color: #c23b3b; }
+  .lc .cl { border-color: #a9dcbc; background: #f3fbf6; } .lc .cl b { color: #1b7f45; }
+  .tag { display: inline-block; font-size: 10pt; font-weight: 700; border-radius: 6px; padding: 1px 8px; margin-left: 6px; vertical-align: 3px; }
+  .tag.built { background: #e3f6ea; color: #1b7f45; } .tag.next { background: #fff0e0; color: #a44c00; }
+  .words p { font-size: 12.5pt; line-height: 1.35; }
+  .words h2 { font-size: 14.5pt; margin-bottom: 4px; }
+  .red2 h2 { color: #c23b3b; } .yel2 h2 { color: #a26a00; }
 </style>
 </head>
 <body>
@@ -53,7 +65,7 @@
   <div class="kicker" style="color:#cfc8ff">PashuVaani</div>
   <h1>A vet helpline you just talk to</h1>
   <p>A farmer speaks about a sick animal in their own language. PashuVaani asks, advises by voice, and puts the case in front of a government vet.</p>
-  <p class="tag">Working today · App or Telegram (WhatsApp-ready) · Tamil, Hindi and 6 more Indian languages · Vet dashboard · District outbreak view</p>
+  <p class="tag">Working today · App or Telegram (WhatsApp-ready) · Tested in Tamil and English, 7 more Indian languages built in · Vet dashboard · District outbreak view</p>
   <div class="foot"><span>PashuVaani</span><span>1</span></div>
 </section>
 
@@ -113,7 +125,7 @@
         <li>Speech-to-text with four providers, Indian-language first.</li>
         <li>Backup API keys switch in by themselves when one runs out.</li>
         <li>If the AI fails, the case still reaches the vet.</li>
-        <li>205 automated tests.</li>
+        <li>232 automated tests.</li>
       </ul>
     </div>
   </div>
@@ -155,6 +167,69 @@
     </div>
   </div>
   <div class="foot"><span>PashuVaani</span><span>6</span></div>
+</section>
+
+<!-- Backup A · for questions -->
+<section class="slide">
+  <div class="kicker">Backup · The life of a case</div>
+  <h1 style="font-size:30pt;margin-bottom:22px">One case = one animal, one problem, one number</h1>
+  <div class="lc">
+    <div class="st"><b>1 · Asking</b><span>PashuVaani asks up to 2 questions and once for a photo</span></div><div class="ar">→</div>
+    <div class="st"><b>2 · Confirming</b><span>Reads the facts back. Advice only after a real "yes"</span></div><div class="ar">→</div>
+    <div class="st"><b>3 · Advised</b><span>First aid by voice. Card to every doctor, 5 minutes</span></div><div class="ar">→</div>
+    <div class="st"><b>4 · With doctor</b><span>First to accept owns it. Voice chat, each in their language</span></div><div class="ar">→</div>
+    <div class="st cl"><b>5 · Closed</b><span>Recovered, referred or died. Never reopened</span></div>
+  </div>
+  <div class="lc" style="margin-bottom:22px">
+    <div class="st em" style="flex:2.2"><b>Emergency words heard</b><span>Skips the read-back. District officer and every doctor alerted at once with phone and map. Farmer told to call 1962.</span></div><div class="ar">→</div>
+    <div class="st" style="flex:1.3"><b>Officer / doctor</b><span>Calls or talks to the farmer through the bot</span></div><div class="ar">→</div>
+    <div class="st cl" style="flex:1"><b>Closed</b><span>Same rules</span></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h2>When it ends</h2><p style="font-size:12.5pt">Doctor closes it, or the farmer says "better" at the 48-hour check-in, or 7 days of silence.</p></div>
+    <div class="card"><h2>Two cows at once</h2><p style="font-size:12.5pt">A new animal gets a new number. If unclear, the farmer taps "Ashwini" or "New animal".</p></div>
+    <div class="card"><h2>One doctor, two cases</h2><p style="font-size:12.5pt">Every message is labelled "#23 · Lakshmi". The doctor answers a case with Telegram's Reply.</p></div>
+  </div>
+  <p class="src">All built and tested: stages, 5-minute offer, first accept wins, emergency path, close with a reason, 7-day auto-close, "which animal?", Reply-to-answer <span class="tag built">BUILT</span></p>
+  <div class="foot"><span>PashuVaani · backup</span><span>A</span></div>
+</section>
+
+<!-- Backup B -->
+<section class="slide">
+  <div class="kicker">Backup · How it knows it is an emergency</div>
+  <h1 style="font-size:30pt;margin-bottom:22px">Our word lists check the farmer's words before the AI does</h1>
+  <div class="grid g2" style="gap:20px">
+    <div class="card words red2">
+      <h2>Always red: officer and doctors alerted at once</h2>
+      <p><b>Cannot stand</b> · "collapsed", "खड़ी नहीं हो रही", "எழுந்து நிற்க முடியவில்லை"<br>
+      <b>Breathing trouble</b> · "gasping", "सांस नहीं ले पा रही"<br>
+      <b>Bleeding from nose or mouth</b> · "नाक से खून", "மூக்கில் இரத்தம்"<br>
+      <b>Difficult birth</b> · "calf is stuck", "बच्चा फंस गया"<br>
+      <b>Poisoning</b> · "pesticide", "ate urea", "जहर", "விஷம்"<br>
+      <b>Convulsions</b> · "having fits", "दौरे", "வலிப்பு"<br>
+      <b>Snake bite</b> · "सांप ने काटा", "பாம்பு கடித்தது"</p>
+    </div>
+    <div>
+      <div class="card words yel2" style="margin-bottom:16px">
+        <h2>At least "see a doctor"</h2>
+        <p><b>Bloat, other bleeding, sudden deaths</b> · can be mild, so red only if the AI agrees, or if the AI is down.</p>
+      </div>
+      <div class="card words">
+        <h2>Why this matters</h2>
+        <p>Word lists in 9 languages, romanised Hindi too ("khadi nahi ho rahi"). Tested live in Tamil and English; the others by automated tests.<br>
+        The AI cannot lower it: a "green" answer is rejected.<br>
+        "There is no bleeding" is understood as no.<br>
+        Works with the AI switched off.</p>
+      </div>
+    </div>
+  </div>
+  <p class="src">Also spotted: reportable diseases (foot-and-mouth, lumpy skin, bird flu, PPR, anthrax) → "keep the animal apart" + outbreak alerts. Word lists to be reviewed by vets in the pilot.</p>
+  <div class="foot"><span>PashuVaani · backup</span><span>B</span></div>
+</section>
+
+<!-- Backup C -->
+<section class="slide" style="padding:0">
+  <img src="PashuVaani-architecture.png" alt="PashuVaani architecture" style="width:100%;height:100%;object-fit:contain;display:block">
 </section>
 
 </body>

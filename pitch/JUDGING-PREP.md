@@ -16,7 +16,7 @@ official guideline library, the hard challenges (buyers, busy vets, silent docto
 | Round | Who judges | Criterion | Weight | Our strongest proof |
 |---|---|---|---|---|
 | 1 | Mentors | **Build depth** | **50%** | Code-enforced triage flow, safety filter, emergency words without AI, backup keys, voice control parser, outbreak clustering |
-| 1 | Mentors | **Live reliability** | 20% | 205 automated tests, AI-down fallbacks, backup keys, one-scan Telegram demo |
+| 1 | Mentors | **Live reliability** | 20% | 232 automated tests, AI-down fallbacks, backup keys, one-scan Telegram demo |
 | 1 | Mentors | **Voice-first flow** | 15% | Voice in, voice out in Telegram and the app, and now the **whole app can be driven by voice** |
 | 1 | Mentors | **User fit for voice** | 15% | Farmers who cannot type in their script, hands busy with animals, a time-critical problem |
 | 2 | Jury (top 15) | Problem and market | 25% | 535.78 million livestock, India the largest milk producer, too few vets in villages |
@@ -81,7 +81,7 @@ Sarvam, not to what the APIs do.
     app, in Telegram (testing) and WhatsApp (production). Each farmer's own QR code links their Telegram to
     their profile, so the doctor sees one farmer, whatever they use.
 12. **Engineering basics.** Duplicate messages are ignored, one farmer's messages are handled in order,
-    205 automated tests, Docker image.
+    232 automated tests, Docker image.
 13. **Doctors on Telegram, like a delivery app** (`app/doctors.py`, new). A doctor scans the QR code in their
     Doctor tab. Each finished case goes to every linked doctor as a short card with Accept / Pass and a
     5-minute timer. Only the first accept wins (one database update that succeeds once); the other cards
@@ -108,7 +108,7 @@ Sarvam, not to what the APIs do.
 **Before the demo (checklist)**
 - [ ] Put **backup keys** in `.env` (`GEMINI_API_KEY_2`, `_3`, `SARVAM_API_KEY_2`, `_3`) and check Sarvam credits.
 - [ ] Restart the server after any `.env` change.
-- [ ] Run `uv run pytest` the morning of the demo (205 tests should pass).
+- [ ] Run `uv run pytest` the morning of the demo (232 tests should pass).
 - [ ] **Telegram:** scan the farmer's QR from a second phone, tap Start, choose Tamil, hear the welcome, send a
       voice note, check the reply time. Only one server may run the bot at a time.
 - [ ] **Voice control with a real microphone:** tap "Voice control", say "my animals", "read this", "back",
@@ -214,7 +214,7 @@ district); low cost per case.
 ### 4.3 Technical depth and relevance (25%)
 
 Answer with section 3.1. Add: it works end to end today (app, Telegram bot, vet dashboard, district 3D view,
-check-ins, voice control); safety by design; built for India's conditions (9 languages, noisy audio, voice
+check-ins, voice control); safety by design; built for India's conditions (9 languages built in, Tamil and English tested live, noisy audio, voice
 notes on low-end phones); ready to swap providers (four speech providers, backup keys, one channel layer for
 Telegram and WhatsApp).
 
@@ -346,6 +346,57 @@ lumpy skin, mastitis, calving trouble, wounds, poisoning); places with some vet 
 | "What if two doctors accept?" | "Only the first one gets it: the other is told who has it. It is one database update that can only succeed once." |
 | "Who pays?" | "Dairy cooperatives first: a sick cow is lost milk for them, and their milk centre is our distribution." |
 
+### 4.6 The life of a case
+
+**One case = one animal, one problem.** Every case has its own number (#23), shown with the animal's name ("#23 · Lakshmi, cow") to the farmer, the doctor, the officer and the dashboard.
+
+```
+NEW ─► ASKING ─► CONFIRMING ─► ADVISED ─► WITH DOCTOR ─► CLOSED
+        (questions)  ("is this right?")  (offered to all    (one doctor,
+                                          doctors, 5 min)    two-way chat)
+
+ └─ emergency words ─► EMERGENCY ─► WITH DOCTOR / OFFICER ─► CLOSED
+                       (no read-back: officer + doctors alerted at once)
+```
+
+| Stage | Who is in charge | What happens |
+|---|---|---|
+| Asking | PashuVaani | Up to 2 questions, then asks once for a photo |
+| Confirming | PashuVaani | Reads the facts back; advice only after a real "yes" |
+| Emergency | Officer + doctors | Skips the read-back; farmer told to call 1962 and that help is coming |
+| Advised | PashuVaani → doctors | First aid given; the case card goes to every doctor; first to accept takes it |
+| With doctor | One doctor | Doctor and farmer talk by voice, each in their own language |
+| Closed | Nobody | Never reopened; the same animal sick again is a new, linked case |
+
+**A case ends when:** the doctor closes it (recovered / referred / died), or the farmer says "better" at the 48-hour check-in, or 7 days pass with no message.
+
+**Several cases at once.** A farmer can have Ashwini with a doctor and Lakshmi just starting. If a message names a different animal, PashuVaani asks "Ashwini, or a new animal?" with two buttons. A doctor with two cases sees every message labelled with its case number, and answers a specific case with Telegram's Reply.
+
+> **Status:** all of this is built and covered by tests: the stages, the 5-minute offer, first-accept-wins, the emergency path, closing with a reason, the 7-day auto-close, the "which animal?" question, and answering a case with Reply. One limit: if the server restarts between the "which animal?" question and the farmer's tap, the farmer has to send the message again.
+
+### 4.7 How it knows it is an emergency
+
+PashuVaani does not trust the AI alone. Our own word lists, in all 9 languages (romanised Hindi too, like "khadi nahi ho rahi"; tested live in Tamil and English, the rest by automated tests), check what the farmer said **before** the AI answers. If the AI is down, these still work.
+
+| Always an emergency (red) | Examples |
+|---|---|
+| Cannot stand | "collapsed", "fell down", "खड़ी नहीं हो रही", "எழுந்து நிற்க முடியவில்லை" |
+| Breathing trouble | "gasping", "breathing hard", "सांस नहीं ले पा रही" |
+| Bleeding from nose or mouth | "blood from her nose", "नाक से खून", "மூக்கில் இரத்தம்" |
+| Difficult birth | "calf is stuck", "बच्चा फंस गया", "கன்று சிக்கி" |
+| Poisoning | "pesticide", "ate urea", "जहर", "விஷம்" |
+| Convulsions | "having fits", "दौरे", "வலிப்பு" |
+| Snake bite | "सांप ने काटा", "பாம்பு கடித்தது" |
+
+| At least "see a doctor" (yellow) | Why not always red |
+|---|---|
+| Bloat, other bleeding, sudden deaths | Can be mild (a scratch, slight bloat); red if the AI agrees or the AI is down |
+
+- **The AI cannot overrule it:** if the farmer's words are red, an AI answer of "green" is rejected and asked again.
+- **"No" is understood:** "there is no bleeding" or "not bloated" does not count.
+- **Reportable diseases** (foot-and-mouth, lumpy skin, bird flu, PPR, anthrax) are spotted separately: "keep the animal apart", and they feed the outbreak alerts.
+- **Honest limit:** the lists were written by us, not yet reviewed by a vet or native speakers of every language. That review is part of the pilot.
+
 ---
 
 ## 5. Answers we must not give
@@ -406,7 +457,7 @@ Six slides, about 20 seconds each. Rehearse with a timer; cut words, not slides.
 | 0:00–0:10 | 1 · Title | "PashuVaani is a vet helpline you just talk to. A farmer speaks about a sick animal in their own language; we ask, advise by voice, and hand the case to a government vet." |
 | 0:10–0:30 | 2 · Problem | "India has 536 million livestock and makes a quarter of the world's milk. But when a small farmer's cow falls sick, the vet is far, she can't type in her script, and a wrong guess costs months of income." |
 | 0:30–1:00 | 3 · Solution | "She scans one QR code and picks Tamil. She sends a voice note. PashuVaani asks two questions, asks for a photo, reads the facts back, and answers by voice: how urgent, safe first aid, call 1962 if it's an emergency. The vet sees it in English, replies by voice, and she hears it in Tamil. And the whole app can be driven by voice." *(If allowed: play a 10-second clip of the Telegram voice reply here.)* |
-| 1:00–1:25 | 4 · Built beyond the AI | "The AI is one step. Our code decides each step, blocks medicine names and doses, and catches emergencies even with the AI switched off. Backup keys and four speech providers keep it up. 205 automated tests." |
+| 1:00–1:25 | 4 · Built beyond the AI | "The AI is one step. Our code decides each step, blocks medicine names and doses, and catches emergencies even with the AI switched off. Backup keys and four speech providers keep it up. 232 automated tests." |
 | 1:25–1:45 | 5 · Edge and spread | "Others offer forms or a paid call. We give voice triage in a chat app farmers already use, with the vet in the loop. Free for farmers; paid by state departments and dairy cooperatives; spread by a QR poster in the vet clinic." |
 | 1:45–2:00 | 6 · Ask | "We want to pilot in Kanchipuram with one vet hospital, with advice grounded in official guidelines and reviewed by vets. We need a district or cooperative partner. Thank you." |
 
@@ -417,10 +468,38 @@ Accept, send a short English voice note, and play the Tamil voice note on the fa
 
 ---
 
+## 7b. "On what basis is a case green, yellow or red?"
+
+Short answer: **"Fixed rules, taken from the vet guidelines. The AI applies them, our code checks it, and when in
+doubt it goes one level up. A vet always sees the case."**
+
+| Level | Means | Signs (examples) |
+|---|---|---|
+| 🟢 Green | Watch at home, PashuVaani checks in after 2 days | Eating and drinking normally; a small wound, mild cough, slightly less milk for a day |
+| 🟡 Yellow | See a vet within 24 hours | Fever (hot ears or body), not eating for over a day, udder swelling or bad milk, limping with swelling, diarrhoea over a day, a suspected infectious or reportable disease in an animal that is still stable |
+| 🔴 Red | Emergency now, call 1962, doctors alerted | Cannot stand, severe bloat, difficult birth over an hour, heavy bleeding, bleeding from nose or mouth, fits, choking, poisoning, snake bite, sudden death in the herd, many animals sick at once |
+
+What decides between green and yellow is mostly three questions PashuVaani asks: **is the animal eating, how many
+days, is there fever.** Eating, one day, no fever: green. Not eating for over a day, or fever: yellow.
+
+What the code enforces (`app/conversation.py` `validate`, `app/redflags.py`), whatever the AI says:
+- Emergency words in the farmer's own words set the lowest level: 7 signs are always red; bloat, other bleeding
+  and sudden deaths can never be green.
+- A suspected reportable disease (foot-and-mouth, lumpy skin, PPR, bird flu, anthrax) can never be green.
+- An AI answer that breaks these is rejected and asked again; if it still fails, the case goes to a vet as yellow.
+- The AI is told: between two levels, choose the more urgent one.
+- If it cannot tell, it does not guess: "I am not fully sure, I am connecting you to a vet", at least yellow.
+
+If asked "did a vet set these rules?": "They come from the official guidelines we collected (DAHD, ICAR, FAO,
+WOAH). A vet reviewing them is our next step."
+
 ## 8. Quick reference: what is true today
 
-- 9 languages in the app (Hindi, Bhojpuri, Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English); Telegram's
-  first screen offers Tamil and Hindi.
+- 9 languages built into the app (Hindi, Bhojpuri, Marathi, Kannada, Tamil, Telugu, Bengali, Odia, English);
+  Telegram's first screen offers Tamil and Hindi. **Tested live end-to-end in Tamil and English only** (our team's
+  languages); the other 7 have the emergency words and fixed safety lines written in, and are checked by automated
+  tests. Say exactly this if asked: "Tested end-to-end in Tamil and English. Hindi and 6 more are built in, with
+  the emergency words and safety lines in each, and checked by automated tests."
 - Channels: the app; Telegram (@pashuvaani_whatsapp_bot, long polling); WhatsApp code ready (needs Meta setup).
 - AI: Gemini Flash-Lite, Gemini Flash as backup model, up to 3 Gemini keys; Claude only if no Gemini key.
 - Speech: Sarvam first (up to 3 keys), then Gemini, Bhashini, Whisper; phone transcript as last resort.
@@ -432,7 +511,7 @@ Accept, send a short English voice note, and play the Tamil voice note on the fa
 - Official guides collected (in `guidelines/`): NDDB handbook, home-remedy brochure and cow comfort manual;
   the national foot-and-mouth and brucellosis guidelines; FAO small-scale dairy manual (vols 3–5) and lumpy skin
   manual; WOAH lumpy skin poster; ICRISAT dairy practices; CBSE/NDRI dairy animal management.
-- Tests: 205 automated tests.
+- Tests: 232 automated tests.
 - **Not done yet:** login, consent screen, vet review of the advice, advice retrieval from the guides, real
   users, a live microphone test of voice control, WhatsApp against Meta's servers, a test of the doctor flow on
   real phones, a time limit per urgency, a paravet queue, outbreak alerts sent to the district.

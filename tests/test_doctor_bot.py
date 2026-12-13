@@ -296,7 +296,7 @@ def _keyboards(fake, chat):
 
 
 def _has_done(kb):
-    return any("Done" in b["text"] for row in kb["keyboard"] for b in row)
+    return any("Close case" in b["text"] for row in kb["keyboard"] for b in row)
 
 
 def test_done_button_shows_only_while_the_doctor_has_a_case(fake):
@@ -310,8 +310,10 @@ def test_done_button_shows_only_while_the_doctor_has_a_case(fake):
         await offer(cid)
         await bot.handle_update(tap(555, 10, f"acc:{cid}"))
         assert _has_done(_keyboards(fake, 555)[-1])                # on a case: Done appears
-        await bot.handle_update(msg(555, 40, text="✅ Done with this case"))
-        assert not _has_done(_keyboards(fake, 555)[-1])            # finished: Done goes away again
+        await bot.handle_update(msg(555, 40, text="✅ Close case"))
+        assert any(f"close:{cid}:recovered" in str(m.get("reply_markup")) for m in fake.to(555))  # asks how it ended
+        await bot.handle_update(tap(555, 41, f"close:{cid}:recovered", 999))
+        assert not _has_done(_keyboards(fake, 555)[-1])            # closed: the button goes away again
 
     run(go())
 

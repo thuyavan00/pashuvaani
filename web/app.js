@@ -28,7 +28,7 @@ async function useLang(lang) {
   UI = UI_LANGS[lang] ? lang : "en";
   document.documentElement.lang = UI;
   if (UI !== "en" && !DICT[UI]) {
-    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=81`)).json(); } catch { DICT[UI] = {}; }
+    try { DICT[UI] = await (await fetch(`/static/i18n/${UI}.json?v=85`)).json(); } catch { DICT[UI] = {}; }
   }
 }
 const locale = () => LANG_BCP47[UI] || "en-IN";
@@ -221,15 +221,28 @@ function animalLabel(c) {
   return name ? `${name} (${s[1].toLocaleLowerCase()})` : (c.animals_affected > 1 ? `${c.animals_affected} ${s[2].toLocaleLowerCase()}` : s[1]);
 }
 
+// How a case ended, in the reader's language: the same reasons the doctor taps on Telegram.
+const CLOSED_WHY = {
+  recovered: N("Recovered"), referred: N("Referred to a clinic"), died: N("The animal died"),
+  no_reply: N("No message for 7 days"), dashboard: N("Closed in the app"), test_reset: N("Closed"),
+};
+// labels the server sends for the check-in times (app/doctors.py FOLLOWUP_WHEN), listed so they get translated
+N("In 1 hour"); N("Tomorrow"); N("In 3 days"); N("In 1 week"); N("In 2 min (test)");
+const closedWhy = c => (c.status === "closed" ? t(CLOSED_WHY[c.closed_reason] || N("Closed")) : c.status === "resolved" ? t(N("Recovered")) : "");
+const clock = ts => new Date(ts * 1000).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
 function caseCard(c, href, { showFarmer = true, call = true } = {}) {
-  return `<article class="case ${esc(c.urgency || "")}">
+  const ended = !OPEN.has(c.status);
+  return `<article class="case ${esc(c.urgency || "")}${ended ? " is-closed" : ""}">
     <div class="av" aria-hidden="true">${sp(c.species)[0]}</div>
     <div>
       <a class="stretch" href="${href}"><div class="t">${esc(conditionOf(c))}</div></a>
-      <div class="m">${showFarmer ? `${esc(c.farmer_name || t("New farmer"))} · ` : ""}${esc(animalLabel(c))} · ${esc(c.village || c.district || "")} · ${ago(c.created_at)}</div>
+      <div class="m">${showFarmer ? `${esc(c.farmer_name || t("New farmer"))} · ` : ""}${esc(animalLabel(c))}${c.village || c.district ? ` · ${esc(c.village || c.district)}` : ""} · ${ago(c.created_at)}</div>
       <div class="badges">
         ${badge(c.urgency)}
-        <span class="badge">${esc(statusLabel(c.status))}</span>
+        <span class="badge">${esc(ended ? closedWhy(c) || statusLabel(c.status) : statusLabel(c.status))}</span>
+        ${c.claimed_at && call ? `<span class="badge tg">${esc(t("Taken on Telegram"))}</span>` : ""}
+        ${c.doctor_followup_at && c.doctor_followup_at > Date.now() / 1000 ? `<span class="badge">⏰ ${esc(clock(c.doctor_followup_at))}</span>` : ""}
         ${c.reportable_disease ? `<span class="badge alert">${icon("alert")} ${esc(disease(c.reportable_disease))}</span>` : ""}
         ${c.needs_human ? `<span class="badge red">${esc(t("Call the farmer"))}</span>` : ""}
       </div>
@@ -850,7 +863,7 @@ async function renderFarmerAnimals(fid, staffBase) {
 function caseGroups(cases, hrefFor) {
   if (!cases.length) return `<div class="empty">${esc(t("No cases yet."))}</div>`;
   const byNew = (a, b) => b.created_at - a.created_at;
-  const open = cases.filter(c => OPEN.has(c.status)).sort(byNew), done = cases.filter(c => !OPEN.has(c.status)).sort(byNew);
+  const open = cases.filter(c => OPEN.has(c.status)).sort(byNew), done = cases.filter(c => !OPEN.has(c.status) && (c.urgency || c.condition_en || c.condition_local || c.claimed_at)).sort(byNew);   // not empty starts
   const group = (title, list, empty) => `<section><div class="section-head"><h2>${esc(title)} <span class="muted">· ${list.length}</span></h2></div>
     <div class="list">${list.map(c => caseCard(c, hrefFor(c), { showFarmer: false, call: false })).join("") || `<div class="empty">${esc(empty)}</div>`}</div></section>`;
   return group(t("Open cases"), open, t("No open cases.")) + group(t("Closed cases"), done, t("No closed cases yet."));
@@ -913,6 +926,54 @@ async function renderAnimal(aid, ctx) {
 
 /* ------------------------------------------------------------------ case detail (all roles) */
 
+/* what happened to the case, wherever it was done (the app or the doctor's Telegram): who took it and when,
+   how it ended, the check-in the doctor set, and the same animal's case before */
+function handlingCard(c, ctx) {
+  const rows = [];
+  if (c.claimed_at) rows.push([t("Taken"), t("{name} accepted it on Telegram, {when}", { name: c.doctor_name || t("Doctor"), when: clock(c.claimed_at) })]);
+  if (!OPEN.has(c.status)) rows.push([t("How it ended"), `${closedWhy(c)}${c.closed_at ? ` · ${clock(c.closed_at)}` : ""}`]);
+  if (c.doctor_followup_at) rows.push([t("Check-in"), c.doctor_followup_at > Date.now() / 1000
+    ? t("PashuVaani will ask the farmer how the animal is on {when}", { when: clock(c.doctor_followup_at) })
+    : t("Asked the farmer on {when}", { when: clock(c.doctor_followup_at) })]);
+  else if (c.followup_sent_at && c.claimed_at) rows.push([t("Check-in"), t("Asked the farmer on {when}", { when: clock(c.followup_sent_at) })]);
+  const p = c.previous_case;
+  const prev = p ? `<a href="${ctx.base}/case/${p.id}" style="text-decoration:underline">${esc(t("Case #{n}", { n: p.id }))} · ${esc((english() ? p.condition_en || p.condition_local : p.condition_local || p.condition_en) || "")}</a>
+      · ${esc(p.status === "closed" || p.status === "resolved" ? closedWhy(p) : t("still open"))} · ${esc(fmtDate(p.created_at))}` : "";
+  if (!rows.length && !prev) return "";
+  return `<div class="card facts handling">
+    ${rows.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}
+    ${prev ? `<div class="row"><span>${esc(t("Same animal before"))}</span><span>${prev}</span></div>` : ""}
+  </div>`;
+}
+
+// The doctor's buttons in the app, the same as on Telegram: close with a reason, set a check-in.
+function handlingActions(c) {
+  const opts = (c.followup_options || []).map(([k, label]) => `<option value="${esc(k)}">${esc(t(label))}</option>`).join("");
+  const followup = `<label class="followup-pick"><span>⏰ ${esc(t("Ask the farmer how the animal is"))}</span>
+      <select id="followup-pick"><option value="">${esc(t("Choose when…"))}</option>${opts}
+        ${c.doctor_followup_at && c.doctor_followup_at > Date.now() / 1000 ? `<option value="off">${esc(t("Cancel the check-in"))}</option>` : ""}</select></label>`;
+  if (!OPEN.has(c.status)) return followup;
+  return `${followup}
+    <div class="close-why"><div class="tiny">${esc(t("Close case"))}</div>
+      <div class="close-btns">${(c.close_reasons || []).map(([k, label]) => `<button class="btn" data-close="${esc(k)}">${esc(t(label))}</button>`).join("")}</div></div>`;
+}
+
+/* where the advice came from: the official guideline pages the AI used (app/guidelines.py) */
+function sourcesCard(c) {
+  if (c.citations == null) return "";   // advised before citations existed: nothing to say
+  const cites = Array.isArray(c.citations) ? c.citations : [];
+  const advised = ["advised", "followup_sent", "followup_same", "worse"].includes(c.status) && c.condition_en;
+  if (!cites.length && !advised) return "";
+  const used = cites.every(x => x.used !== false);
+  return `<section><div class="section-head"><h2>${esc(used ? t("Advice based on") : t("Related guideline pages"))}</h2></div>
+    <div class="card sources">${cites.length ? cites.map(x => `
+      <div class="source"><div><b>${esc(x.title)}</b> <span class="muted small">${esc(x.publisher)} · ${esc(t("page {n}", { n: x.page }))}</span></div>
+        <blockquote>“${esc(x.quote)}”</blockquote>
+        <div class="small"><a href="/guidelines/${encodeURIComponent(x.file)}#page=${x.page}" target="_blank" rel="noopener">${esc(t("Open the PDF at this page"))}</a>
+        ${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(t("Original source"))}</a>` : ""}</div></div>`).join("")
+      : `<div class="small muted">${esc(t("No guideline page matched: this advice is from the AI's general knowledge."))}</div>`}</div></section>`;
+}
+
 async function renderCase(cid, ctx) {
   const c = await api(`/api/cases/${cid}`);
   if (ctx.role !== "farmer") screen = { view: "case", case_id: c.id, farmer_id: c.farmer_id, farmer_name: c.farmer_name, vet_id: ctx.vetId };
@@ -939,6 +1000,8 @@ async function renderCase(cid, ctx) {
       ${fa.length && (ctx.role === "farmer" || !english()) ? `<div class="row"><span>${esc(t("First aid given"))}</span><ol class="steps">${fa.map(s => `<li>${esc(s)}</li>`).join("")}</ol></div>` : ""}
       ${c.outcome ? `<div class="row"><span>${esc(t("2-day check-in"))}</span><span>${esc(c.outcome)}</span></div>` : ""}
     </div>
+    ${ctx.role !== "farmer" ? handlingCard(c, ctx) : ""}
+    ${ctx.role !== "farmer" ? sourcesCard(c) : ""}
     ${ctx.role === "farmer"
       ? `<section><div class="section-head"><h2>${esc(t("Conversation"))}</h2><a class="small muted" href="#/farmer/${c.farmer_id}/c/${c.id}">${esc(t("Open in chat"))}</a></div>
           <div class="chat-box"><div class="chat">${bubbles(c.messages.slice().sort((a, b) => a.created_at - b.created_at), { doctorName: c.doctor_name || t("Doctor") })}</div></div></section>`
@@ -957,7 +1020,7 @@ async function renderCase(cid, ctx) {
         ${c.farmer_phone ? `<a class="btn call" href="${tel(c.farmer_phone)}">${icon("phone")} ${esc(t("Call farmer"))}</a>` : ""}
         <a class="btn" href="${farmerHref}">${icon("user")} ${esc(t("Farmer profile & log"))}</a>
         ${c.needs_human ? `<button class="btn" data-clear-human>${icon("check")} ${esc(t("I contacted the farmer"))}</button>` : ""}
-        ${c.status !== "closed" ? `<button class="btn dark" data-close>${esc(t("Mark case closed"))}</button>` : ""}
+        ${ctx.role === "doctor" ? handlingActions(c) : c.status !== "closed" ? `<button class="btn dark" data-close="dashboard">${esc(t("Mark case closed"))}</button>` : ""}
       </div>` : `<div class="list"><a class="btn" href="tel:1962">${icon("phone")} ${esc(t("Animal ambulance 1962"))}</a></div>`}`;
   shell({ ...ctx.navData, main, side });
   bindNotes();
@@ -992,7 +1055,16 @@ async function renderCase(cid, ctx) {
     }, 6000);
   }
   bindCommands();
-  app.querySelector("[data-close]")?.addEventListener("click", async () => { await patch(c.id, { status: "closed", needs_human: false }); route(); });
+  app.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", async () => {
+    const why = b.dataset.close;
+    await patch(c.id, { status: "closed", needs_human: false, ...(why !== "dashboard" ? { closed_reason: why } : {}) });
+    route();
+  }));
+  app.querySelector("#followup-pick")?.addEventListener("change", async e => {
+    if (!e.target.value) return;
+    await patch(c.id, { followup: e.target.value });
+    route();
+  });
   app.querySelector("[data-clear-human]")?.addEventListener("click", async () => { await patch(c.id, { needs_human: false }); route(); });
 }
 
@@ -1229,7 +1301,10 @@ async function renderDoctorHome(vid) {
 function filterChips(baseHref, q) {
   const chip = (label, key, val) => {
     const on = q.get(key) === String(val);
-    const nq = new URLSearchParams(q); on ? nq.delete(key) : nq.set(key, val);
+    const nq = new URLSearchParams(q);
+    // "Open only" is on by default, so turning it off must say so ("false"), or it comes straight back on
+    if (on) key === "open_only" ? nq.set(key, "false") : nq.delete(key);
+    else nq.set(key, val);
     return `<a class="chip" aria-pressed="${on}" href="${baseHref}?${nq}">${esc(t(label))}</a>`;
   };
   return `<div class="chips">${chip(N("Open only"), "open_only", "true")} ${chip(N("Red"), "urgency", "red")} ${chip(N("Yellow"), "urgency", "yellow")}
@@ -1251,12 +1326,19 @@ async function renderDoctorCases(vid, params) {
   const d = await api(`/api/doctors/${vid}`);
   const base = `#/doctor/${d.id}`;
   const { q, cases } = await casesFor(params, { vet_id: d.id });
+  // with only "Open only" on, the doctor also sees what they closed lately (on Telegram or here), greyed out
+  const plain = q.get("open_only") === "true" && [...q.keys()].every(k => k === "open_only");
+  const recent = plain ? (await api(`/api/cases?vet_id=${d.id}&days=7`)).filter(c => !OPEN.has(c.status) && (c.urgency || c.condition_en || c.claimed_at))   // not empty starts
+    .sort((a, b) => (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0)) : [];
   screen = { view: "cases", vet_id: d.id };
   shell({ ...doctorNav(d, q.get("needs_human") === "1" ? "attention" : "cases"),
     main: `<div class="page-title"><div><h1>${esc(q.get("needs_human") === "1" ? t("Call back") : t("My cases"))}</h1>
         <div class="sub">${esc(t("{n} cases sent to you, most urgent first.", { n: cases.length }))}</div></div></div>
       ${filterChips(`${base}/cases`, q)}
-      <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No cases match."))}</div>`}</div>`,
+      <div class="list">${cases.map(c => caseCard(c, `${base}/case/${c.id}`)).join("") || `<div class="empty">${esc(t("No cases match."))}</div>`}</div>
+      ${recent.length ? `<section><div class="section-head"><h2>${esc(t("Closed in the last 7 days"))}</h2>
+          <a class="small muted" href="${base}/cases?open_only=false">${esc(t("All cases"))}</a></div>
+        <div class="list">${recent.map(c => caseCard(c, `${base}/case/${c.id}`)).join("")}</div></section>` : ""}`,
     side: commandBox(N('Try "show yellow cases today"')) });
   bindCommands();
 }
@@ -1500,7 +1582,7 @@ async function renderDistrictHome(params) {
   drawList();
 
   try {
-    const { mountDistrict } = await import("/static/district3d.js?v=81");
+    const { mountDistrict } = await import("/static/district3d.js?v=85");
     if (!document.body.contains(box)) return;          // the user moved on while it loaded
     box.innerHTML = "";
     districtScene = await mountDistrict(box, v, {

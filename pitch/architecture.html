@@ -50,14 +50,14 @@
   <g fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
     <!-- purple: the farmer's message, left to right -->
     <path d="M114 340H168" stroke="#6d5dd3" marker-end="url(#mP)"/>
-    <path d="M232 340H262" stroke="#6d5dd3" marker-end="url(#mP)"/>
-    <path d="M430 340H458" stroke="#6d5dd3" marker-end="url(#mP)"/>
-    <path d="M534 340H568" stroke="#6d5dd3" marker-end="url(#mP)"/>
-    <path d="M644 340H678" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M232 340H258" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M338 340H366" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M448 340H472" stroke="#6d5dd3" marker-end="url(#mP)"/>
+    <path d="M644 340H676" stroke="#6d5dd3" marker-end="url(#mP)"/>
     <path d="M754 340H796" stroke="#6d5dd3" marker-end="url(#mP)"/>
     <path d="M892 340H926" stroke="#6d5dd3" marker-end="url(#mP)"/>
     <!-- red: emergency words skip the AI and alert the officer and the doctors at once -->
-    <path d="M606 306V196H1144" stroke="#e0453a" marker-end="url(#mR)"/>
+    <path d="M410 306V196H1144" stroke="#e0453a" marker-end="url(#mR)"/>
     <path d="M1060 196V292" stroke="#e0453a" stroke-dasharray="7 6" marker-end="url(#mR)"/>
     <!-- blue: safety check -> doctor on Telegram; doctor's words -> voice reply -->
     <path d="M1002 340H1144" stroke="#2b86e0" marker-end="url(#mB)"/>
@@ -72,7 +72,7 @@
     <path d="M716 430V454H430V500" stroke="#9aa1ae" stroke-width="2.5" stroke-dasharray="5 5" marker-end="url(#mX)"/>
   </g>
   <!-- trace labels -->
-  <text x="870" y="187" class="tl" fill="#e0453a" text-anchor="middle">Emergency words found: no read-back, alert now (works even if the AI is down)</text>
+  <text x="870" y="187" class="tl" fill="#e0453a" text-anchor="middle">Emergency words found: skips the queue and the AI, alerts now (works even if the AI is down)</text>
   <text x="1068" y="330" class="tl" fill="#2b86e0" text-anchor="middle">case card</text>
   <text x="1202" y="424" class="tl" fill="#2b86e0" text-anchor="end">doctor speaks,</text>
   <text x="1202" y="439" class="tl" fill="#2b86e0" text-anchor="end">translated</text>
@@ -121,20 +121,7 @@
   <text x="200" y="450" class="t">Chat apps</text>
   <text x="200" y="466" class="s">Telegram · WhatsApp · web</text>
 
-  <!-- ===================== 3 · message queue ===================== -->
-  <g filter="url(#sh)">
-    <rect x="266" y="314" width="160" height="52" rx="26" fill="#fff" stroke="#6d5dd3" stroke-width="2"/>
-  </g>
-  <!-- messages waiting in line -->
-  <g transform="translate(284,326)">
-    <g><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
-    <g transform="translate(34,0)"><rect width="28" height="28" rx="7" fill="#e4f3fd"/><rect x="6" y="7" width="16" height="14" rx="2" fill="none" stroke="#2b86e0" stroke-width="1.8"/><path d="M7 19L12 13L16 17L18 15L21 19" fill="none" stroke="#2b86e0" stroke-width="1.6"/></g>
-    <g transform="translate(68,0)"><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
-    <g transform="translate(102,0)"><rect width="28" height="28" rx="7" fill="#eaf7ef"/><path d="M7 10H21M7 14H21M7 18H16" stroke="#1fa85a" stroke-width="2" stroke-linecap="round"/></g>
-  </g>
-  <text x="346" y="392" class="t">Message queue</text>
-  <text x="346" y="408" class="s">in order, one per farmer, no duplicates</text>
-
+  <g transform="translate(-196,0)">
   <!-- ===================== 4 · speech to text ===================== -->
   <g transform="translate(496,340)" filter="url(#sh)">
     <circle r="36" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
@@ -152,6 +139,23 @@
   <text x="606" y="398" class="t">Emergency</text><text x="606" y="414" class="t">check</text>
   <text x="606" y="430" class="s">9 languages</text>
 
+  </g>
+  <g transform="translate(214,0)">
+  <!-- ===================== 3 · queue ===================== -->
+  <g filter="url(#sh)">
+    <rect x="266" y="314" width="160" height="52" rx="26" fill="#fff" stroke="#6d5dd3" stroke-width="2"/>
+  </g>
+  <!-- messages waiting in line -->
+  <g transform="translate(284,326)">
+    <g><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g transform="translate(34,0)"><rect width="28" height="28" rx="7" fill="#e4f3fd"/><rect x="6" y="7" width="16" height="14" rx="2" fill="none" stroke="#2b86e0" stroke-width="1.8"/><path d="M7 19L12 13L16 17L18 15L21 19" fill="none" stroke="#2b86e0" stroke-width="1.6"/></g>
+    <g transform="translate(68,0)"><rect width="28" height="28" rx="7" fill="#efeafd"/><path d="M6 14V14M10 10V18M14 7V21M18 10V18M22 14V14" stroke="#6d5dd3" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g transform="translate(102,0)"><rect width="28" height="28" rx="7" fill="#eaf7ef"/><path d="M7 10H21M7 14H21M7 18H16" stroke="#1fa85a" stroke-width="2" stroke-linecap="round"/></g>
+  </g>
+  <text x="346" y="392" class="t">Queue</text>
+  <text x="346" y="408" class="s">normal cases wait their turn</text>
+
+  </g>
   <!-- ===================== 6 · conversation engine ===================== -->
   <g transform="translate(716,340)" filter="url(#sh)">
     <circle r="36" fill="#fff" stroke="#d9def0" stroke-width="1.5"/>
@@ -177,16 +181,16 @@
   </g>
   <text x="966" y="292" class="t">Safety check</text>
 
-  <!-- ===================== RAG (next) ===================== -->
-  <rect x="640" y="492" width="300" height="118" rx="16" fill="#fff8ef" stroke="#ee8a1c" stroke-width="1.8" stroke-dasharray="7 5"/>
-  <g transform="translate(902,506)"><rect x="-24" y="-9" width="48" height="18" rx="9" fill="#ee8a1c"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">NEXT</text></g>
+  <!-- ===================== RAG (built: local search, cited pages) ===================== -->
+  <rect x="640" y="492" width="300" height="118" rx="16" fill="#fff8ef" stroke="#ee8a1c" stroke-width="1.8"/>
+  <g transform="translate(896,506)"><rect x="-30" y="-9" width="60" height="18" rx="9" fill="#1fa85a"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">BUILT</text></g>
   <!-- guideline documents -->
   <g transform="translate(756,548)">
     <rect x="-14" y="-22" width="30" height="38" rx="3" fill="#fff" stroke="#e0b98a" stroke-width="1.5"/>
     <rect x="-20" y="-17" width="30" height="38" rx="3" fill="#fff" stroke="#ee8a1c" stroke-width="1.8"/>
     <path d="M-14 -8H4M-14 -2H4M-14 4H4M-14 10H-2" stroke="#ee8a1c" stroke-width="1.6" stroke-linecap="round"/>
   </g>
-  <text x="756" y="590" class="s" fill="#7a4a10">12 official vet guidelines</text>
+  <text x="756" y="588" class="s" fill="#7a4a10">12 official</text><text x="756" y="602" class="s" fill="#7a4a10">guideline PDFs</text>
   <!-- vector store -->
   <g transform="translate(870,548)">
     <ellipse cy="-14" rx="22" ry="7" fill="#fff" stroke="#ee8a1c" stroke-width="1.8"/>
@@ -194,11 +198,11 @@
     <ellipse cy="-14" rx="22" ry="7" fill="#fff3e3" stroke="#ee8a1c" stroke-width="1.8"/>
     <g fill="#ee8a1c"><circle cx="-10" cy="0" r="2"/><circle cx="0" cy="3" r="2"/><circle cx="10" cy="-1" r="2"/><circle cx="-5" cy="9" r="2"/><circle cx="6" cy="10" r="2"/></g>
   </g>
-  <text x="870" y="590" class="s" fill="#7a4a10">searchable index</text>
+  <text x="870" y="588" class="s" fill="#7a4a10">2,164 passages,</text><text x="870" y="602" class="s" fill="#7a4a10">searched locally</text>
   <text x="680" y="519" class="tl" fill="#b8650a">RAG</text>
   <text x="790" y="535" class="s" fill="#7a4a10" text-anchor="middle"> </text>
-  <text x="898" y="452" class="tl" fill="#b8650a" text-anchor="end">right guideline,</text>
-  <text x="898" y="467" class="tl" fill="#b8650a" text-anchor="end">every answer</text>
+  <text x="898" y="452" class="tl" fill="#b8650a" text-anchor="end">matching pages in,</text>
+  <text x="898" y="467" class="tl" fill="#b8650a" text-anchor="end">cited page to the doctor</text>
 
   <!-- ===================== records (under the hood) ===================== -->
   <rect x="258" y="508" width="336" height="102" rx="16" fill="#f4f5f9" stroke="#dfe2ea" stroke-width="1.5"/>
@@ -209,7 +213,7 @@
     <ellipse cy="-12" rx="17" ry="6" fill="#eef0f5" stroke="#7d8594" stroke-width="1.8"/>
     <path d="M-17 0A17 6 0 0 0 17 0" fill="none" stroke="#7d8594" stroke-width="1.5"/>
   </g>
-  <text x="306" y="590" class="s">Cases &amp; herd</text>
+  <text x="306" y="590" class="s">Postgres</text>
   <!-- 48 h check-in -->
   <g transform="translate(384,548)" fill="none" stroke="#7d8594" stroke-width="1.8" stroke-linecap="round">
     <circle r="16" fill="#fff"/><path d="M0 -9V0L7 5"/>
@@ -259,7 +263,7 @@
   <g transform="translate(1110,560)"><rect x="-26" y="-9" width="52" height="18" rx="9" fill="#1d2430"/><text y="4" fill="#fff" font-size="10.5" font-weight="700" text-anchor="middle">Sarvam</text></g>
   <text x="1140" y="540" class="t" text-anchor="end" style="text-anchor:end">Voice reply</text>
 
-  <text x="48" y="700" font-size="12" fill="#8a93a3">Switch Gemini off and the farmer still gets the emergency check, 1962 and a doctor. RAG is the next step: built on the 12 guideline PDFs we collected.</text>
+  <text x="48" y="700" font-size="12" fill="#8a93a3">Switch Gemini off and the farmer still gets the emergency check, 1962 and a doctor. Every piece of advice cites the guideline PDF and page it came from.</text>
   <text x="1232" y="700" font-size="12" fill="#8a93a3" text-anchor="end">PashuVaani</text>
 </svg>
 </body>

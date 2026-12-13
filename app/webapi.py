@@ -16,7 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import agent, config, db, geo, languages, speech
+from . import agent, config, db, doctors, geo, languages, lifecycle, speech
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -126,7 +126,26 @@ async def api_case(case_id: int):
     c["messages"] = _messages("case_id=?", (case_id,))
     await _fill_english(c["messages"])
     c["notes"] = db.query("SELECT * FROM notes WHERE case_id=? ORDER BY created_at", (case_id,))
+    _add_handling(c)
     return c
+
+
+def _add_handling(c: dict[str, Any]) -> None:
+    """What the doctor did on Telegram, so the app shows the same: when they took the case, how it ended,
+    the check-in they set, and this animal's case before."""
+    c["closed_reason_label"] = lifecycle.REASONS.get(c.get("closed_reason") or "") if c.get("status") == "closed" else None
+    c["followup_options"] = [[k, label] for k, label, _ in doctors.FOLLOWUP_WHEN + ([doctors.FOLLOWUP_TEST] if config.DEV_MODE else [])]
+    c["close_reasons"] = [["recovered", "Recovered"], ["referred", "Referred to a clinic"], ["died", "The animal died"]]
+    c["previous_case"] = None
+    if c.get("animal_id"):
+        c["previous_case"] = db.one(
+            "SELECT id, condition_en, condition_local, urgency, status, closed_reason, created_at FROM cases"
+            " WHERE animal_id=? AND id<? AND created_at>=? AND status!='info'"
+            " AND (condition_en IS NOT NULL OR facts_en IS NOT NULL) ORDER BY id DESC LIMIT 1",
+            (c["animal_id"], c["id"], db.now() - 30 * 86400))
+        if c["previous_case"]:
+            p = c["previous_case"]
+            p["closed_reason_label"] = lifecycle.REASONS.get(p.get("closed_reason") or "") if p["status"] == "closed" else None
 
 
 @router.get("/cases/{case_id}/state")
@@ -159,6 +178,8 @@ class CaseUpdate(BaseModel):
     status: str | None = None
     urgency: str | None = None
     needs_human: bool | None = None
+    closed_reason: str | None = None   # recovered / referred / died, as on Telegram
+    followup: str | None = None        # a check-in, as the ⏰ button on Telegram: 1h, 1d, 3d, 7d (2m in dev), off
 
 
 @router.patch("/cases/{case_id}")
@@ -166,6 +187,22 @@ async def api_update_case(case_id: int, body: CaseUpdate):
     fields = {k: (int(v) if isinstance(v, bool) else v) for k, v in body.model_dump().items() if v is not None}
     if fields.get("urgency") and fields["urgency"] not in ("green", "yellow", "red"):
         raise HTTPException(400, "bad urgency")
+    reason = fields.pop("closed_reason", None)
+    if reason is not None and reason not in ("recovered", "referred", "died"):
+        raise HTTPException(400, "bad close reason")
+    followup = fields.pop("followup", None)
+    if followup is not None:
+        c = doctors._case(case_id)
+        if not c:
+            raise HTTPException(404)
+        vet = doctors._vet(c.get("claimed_by") or c.get("vet_hospital_id"))
+        allowed = {k for k, _, _ in doctors.FOLLOWUP_WHEN} | ({doctors.FOLLOWUP_TEST[0]} if config.DEV_MODE else set()) | {"off"}
+        if not vet or followup not in allowed:
+            raise HTTPException(400, "bad check-in time")
+        doctors.schedule_followup(vet, c, followup)
+    if fields.pop("status", None) == "closed":   # closed for good: frees the doctor and the farmer's chat too
+        if lifecycle.close(case_id, reason or "dashboard"):
+            await doctors.closed_on_app(case_id)
     if fields:
         db.update_case(case_id, **fields)
     return await api_case(case_id)

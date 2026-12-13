@@ -2,13 +2,33 @@
 # Keys are optional. Without them the app still starts and shows "key not set" where a feature needs one.
 # To add keys: cp .env.example .env and fill it in (Compose reads .env automatically if it exists).
 services:
+  db:   # Postgres: farmers, cases, messages, doctors (voice notes and photos stay in the pashuvaani-data volume)
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pashuvaani
+      POSTGRES_USER: pashuvaani
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pashuvaani}
+    ports:
+      - "127.0.0.1:5432:5432"   # this computer only, for `uv run` and the copy tool
+    volumes:
+      - pashuvaani-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pashuvaani -d pashuvaani"]
+      interval: 3s
+      retries: 20
+
   pashuvaani:
     build: .
     image: pashuvaani:latest
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8000:8000"
     environment:
+      DATABASE_URL: postgresql://pashuvaani:${POSTGRES_PASSWORD:-pashuvaani}@db:5432/pashuvaani
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_API_KEY_2: ${GEMINI_API_KEY_2:-}
       GEMINI_API_KEY_3: ${GEMINI_API_KEY_3:-}
@@ -51,7 +71,8 @@ services:
       # Remove them later with: docker compose exec pashuvaani python -m app.demo remove
       PASHUVAANI_DEMO: ${PASHUVAANI_DEMO:-1}
     volumes:
-      - pashuvaani-data:/data   # SQLite database + voice notes + photos
+      - pashuvaani-data:/data   # voice notes + photos (and the SQLite file if DATABASE_URL is unset)
 
 volumes:
   pashuvaani-data:
+  pashuvaani-pg:

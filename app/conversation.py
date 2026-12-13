@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import agent, config, db, doctors, gemini, geo, languages, listening, officials, redflags, safety, speech
+from . import agent, config, db, doctors, gemini, geo, guidelines, languages, lifecycle, listening, officials, redflags, safety, speech
 from .channel import InboundMessage
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,51 @@ async def say(ch: Channel, farmer: dict[str, Any], lang: str, spoken: str, text:
 # ---------------------------------------------------------------- state helpers
 
 PHOTO_ONLY = "[The farmer sent a new photo without speaking.]"
+TAPPED = "(The farmer tapped"   # a button press handed to the AI as words: not speech, no language to check
+PAST_DAYS = 30
+
+
+def _ago(t: float | None) -> str:
+    s = max(0, db.now() - (t or db.now()))
+    if s < 3600:
+        return f"{max(1, int(s // 60))} minutes ago"
+    if s < 86400:
+        return f"{int(s // 3600)} hours ago"
+    return f"{int(s // 86400)} days ago"
+
+
+def recent_cases(farmer_id: int, exclude: int | None = None) -> list[dict[str, Any]]:
+    """The farmer's cases from the last PAST_DAYS days with a real problem in them, for the AI to answer
+    "what happened to my goat?" from facts, not guesses."""
+    rows = db.query(
+        "SELECT c.*, a.name AS animal_name, a.name_en AS animal_name_en FROM cases c"
+        " LEFT JOIN animals a ON a.id=c.animal_id WHERE c.farmer_id=? AND c.id IS DISTINCT FROM ?"
+        " AND c.created_at>=? AND c.status!='info' AND COALESCE(c.demo, 0)=0"
+        " AND (c.condition_en IS NOT NULL OR c.facts_en IS NOT NULL) ORDER BY c.created_at DESC LIMIT 5",
+        (farmer_id, exclude, db.now() - PAST_DAYS * 86400))
+    out = []
+    for r in rows:
+        c = db.decode_case(r)
+        said = db.query("SELECT COALESCE(translation_en, transcript) AS t FROM messages WHERE case_id=? AND"
+                        " sender='doctor' ORDER BY created_at DESC LIMIT 2", (c["id"],))
+        doctor = db.one("SELECT doctor_name, name FROM vet_hospitals WHERE id=?", (c["claimed_by"],)) \
+            if c.get("claimed_by") else None
+        ended = c["status"] in ("closed", "resolved")
+        out.append({
+            "case_id": c["id"],
+            "animal": " ".join(x for x in (c.get("species"), c.get("animal_name_en") or c.get("animal_name")) if x),
+            "problem": c.get("condition_en") or c.get("facts_en"),
+            "urgency": c.get("urgency"),
+            "status": "ended" if ended else c["status"],
+            "how_it_ended": lifecycle.REASONS.get(c.get("closed_reason") or "", "the farmer said the animal is better"
+                                                  if c["status"] == "resolved" else None) if ended else None,
+            "ended": _ago(c.get("closed_at") or c.get("updated_at")) if ended else None,
+            "started": _ago(c.get("created_at")),
+            "doctor": (doctor or {}).get("doctor_name") or (doctor or {}).get("name"),
+            "doctor_last_words": [s["t"] for s in reversed(said) if s.get("t")],
+            "advice_given": c.get("first_aid") or [],
+        })
+    return out
 PHOTO_ASKED = "(PashuVaani asked for a photo before the read-back; if the farmer has none, read the facts back now.)"
 
 
@@ -124,6 +170,23 @@ def case_context(case: dict[str, Any] | None) -> dict[str, Any]:
     return {k: case.get(k) for k in keys if case.get(k) not in (None, "", [])}
 
 
+LOOK_ALIKE = [{"cow", "buffalo"}, {"goat", "sheep"}]
+
+
+def photo_problem(turn: agent.TriageTurn, named: str | None, new_photo: bool) -> str | None:
+    """Our own check of a photo the farmer just sent: "not_relevant" (no animal in it) or "wrong_animal" (another
+    kind of animal than the one they named before the photo), else None. The AI only says what it sees."""
+    if not new_photo or turn.photo_shows == "no_photo":
+        return None
+    if turn.photo_shows == "no_animal":
+        return "not_relevant"
+    named = named if named not in (None, "", "unknown", "other") else None
+    seen = turn.photo_shows
+    if named and seen != "other_animal" and seen != named and not any({seen, named} <= pair for pair in LOOK_ALIKE):
+        return "wrong_animal"
+    return None
+
+
 def with_photo_note(spoken: str, turn: agent.TriageTurn, lang: str) -> str:
     """Blurry photo: still answer from the voice note, and ask for a clearer picture."""
     if turn.photo_quality == "blurry":
@@ -185,9 +248,23 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
     if conv and conv["stage"] != "followup" and db.now() - conv["updated_at"] > config.CONVERSATION_TIMEOUT_SECONDS:
         db.clear_conversation(msg.channel_id)
         conv = None
-    # a doctor on Telegram is working on this farmer's case: what the farmer sends now (the photo the doctor
-    # asked for, an answer) goes to that case and that doctor, not into a new case for PashuVaani
+    route = msg.raw.get("route")   # "case" / "new": the farmer answered "this animal, or a new one?"
+    pend = _pending.get(msg.channel_id)
+    if pend and not route and msg.kind == "text" and 0 < len((msg.text or "").split()) <= 4:
+        # answered in words instead of with the buttons (or on a channel without buttons)
+        db.add_message(case_id=pend["case_id"], farmer_id=farmer["id"], direction="in", kind="text",
+                       ext_message_id=msg.ext_id, transcript=msg.text)
+        await _choose(msg.channel_id, "new" if _NEW_WORDS.search(msg.text or "") else "case", ch)
+        return
+    _pending.pop(msg.channel_id, None)   # anything else: the question is dropped, this message decides again
+    # A doctor (or the officer) is working on one of this farmer's cases: the photo they asked for, or an
+    # answer, goes to that case. A conversation PashuVaani is having right now about another case wins.
     talking = doctors.talking_case(farmer["id"]) if msg.kind != "location" else None
+    if route == "new":
+        talking, conv = None, None
+    elif talking and conv and conv["case_id"] != talking and conv["stage"] != "followup" \
+            and db.now() - conv["updated_at"] <= config.REPLY_WINDOW_SECONDS:
+        talking = None
     if talking and (not conv or conv["case_id"] != talking):
         conv = {"channel_id": msg.channel_id, "case_id": talking, "stage": "followup",
                 "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
@@ -238,6 +315,13 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         note = "[The farmer's voice note is attached as audio. Listen to it.]"
         if heard:
             note += f" (The phone's speech recognition guessed: {heard})"
+        if talking and _is_emergency(heard):
+            await _emergency_while_talking(ch, farmer, conv, talking, heard, lang, msg_id, route,
+                                           text=note, audio=msg.media_path)
+            return
+        if talking and route != "case" and not doctors.replying_to_staff(talking, farmer["id"], heard, msg_id):
+            await _ask_which_case(ch, farmer, talking, lang, msg_id=msg_id, text=note, said=heard, audio=msg.media_path)
+            return
         if doctors.farmer_said(case_id, msg_id):
             await _to_doctor(ch, farmer, conv, heard, lang)
             return
@@ -272,6 +356,15 @@ async def _handle(msg: InboundMessage, ch: Channel) -> None:
         msg_id = db.add_message(case_id=case_id, farmer_id=farmer["id"], direction="in", kind="text",
                                 ext_message_id=msg.ext_id, transcript=new_text)
 
+    # emergency words always take the emergency path, even in the middle of a talk with a doctor
+    if talking and msg.kind != "image" and _is_emergency(new_text):
+        await _emergency_while_talking(ch, farmer, conv, talking, new_text, lang, msg_id, route, stt_lang=stt_lang)
+        return
+    # maybe a new animal, not an answer to the doctor: ask the farmer rather than guess
+    if talking and route != "case" and msg.kind != "image" \
+            and not doctors.replying_to_staff(talking, farmer["id"], new_text, msg_id):
+        await _ask_which_case(ch, farmer, talking, lang, msg_id=msg_id, text=new_text, said=new_text, stt_lang=stt_lang)
+        return
     # a doctor who accepted this case on Telegram gets it in English; while they are talking, they answer
     if doctors.farmer_said(case_id, msg_id):
         await _to_doctor(ch, farmer, conv, new_text, lang)
@@ -286,6 +379,117 @@ async def _to_doctor(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], 
 
 
 _heard: dict[str, speech.Transcription] = {}
+
+# ---------------------------------------------------------------- "this animal, or a new one?"
+
+# channel -> the message waiting for the farmer's answer {case_id, msg_id, text, said, stt_lang, audio}
+_pending: dict[str, dict[str, Any]] = {}
+_NEW_WORDS = re.compile(r"new|another|other|naya|nayi|नया|नई|नवीन|दूसर|புது|புதிய|வேற|ಹೊಸ|ಬೇರೆ|కొత్త|వేరే|নতুন|অন্য|ନୂଆ|ଅନ୍ୟ",
+                        re.IGNORECASE)
+
+
+async def _ask_which_case(ch: Channel, farmer: dict[str, Any], case_id: int, lang: str, *, msg_id: int | None,
+                          text: str, said: str, stt_lang: str | None = None, audio: Path | None = None) -> None:
+    """The farmer has a case with a doctor and says something that may be about another animal: ask."""
+    _pending[farmer["channel_id"]] = {"case_id": case_id, "msg_id": msg_id, "text": text, "said": said,
+                                      "stt_lang": stt_lang, "audio": str(audio) if audio else None}
+    c = db.get_case(case_id) or {}
+    a = db.one("SELECT name, name_en FROM animals WHERE id=?", (c.get("animal_id"),)) if c.get("animal_id") else None
+    name = ((a or {}).get("name") or (a or {}).get("name_en") or "").strip()
+    question = languages.phrase("which_case", lang, name=name) if name else languages.phrase("which_case_unnamed", lang)
+    await say(ch, farmer, lang, question, case_id=case_id)
+    if getattr(ch, "name", "") == "telegram":
+        same = name or languages.phrase("btn_same_animal", lang)
+        await ch.send_text(farmer["channel_id"], f"👇 {question}", reply_markup={"inline_keyboard": [[
+            {"text": same, "callback_data": f"which:case:{case_id}"},
+            {"text": languages.phrase("btn_new_animal", lang), "callback_data": "which:new"}]]})
+
+
+async def choose_case(channel_id: str, choice: str, ch: Channel) -> None:
+    """The farmer tapped "same animal" ("case") or "new animal" ("new")."""
+    async with _locks[channel_id]:
+        try:
+            await _choose(channel_id, choice, ch)
+        except Exception:
+            log.exception("could not route the farmer's answer for %s", channel_id)
+
+
+async def _choose(channel_id: str, choice: str, ch: Channel) -> None:
+    p = _pending.pop(channel_id, None)
+    if not p:
+        return
+    farmer = db.one("SELECT * FROM farmers WHERE channel_id=?", (channel_id,))
+    lang = farmer.get("language") or "hi"
+    if choice == "case" and lifecycle.is_open(db.get_case(p["case_id"])):
+        conv = db.get_conversation(channel_id)
+        if not conv or conv.get("case_id") != p["case_id"]:
+            conv = {"channel_id": channel_id, "case_id": p["case_id"], "stage": "followup",
+                    "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
+        doctors.farmer_said(p["case_id"], p["msg_id"])
+        await _to_doctor(ch, farmer, conv, p["said"], lang)
+        return
+    await _start_new_case(ch, farmer, p["msg_id"], p["text"], p["stt_lang"], Path(p["audio"]) if p["audio"] else None)
+
+
+async def _start_new_case(ch: Channel, farmer: dict[str, Any], msg_id: int | None, text: str,
+                          stt_lang: str | None, audio: Path | None = None) -> None:
+    """A new animal: a new case with its own number, and PashuVaani's usual questions (or, for emergency
+    words, straight to the emergency path: officer and doctors alerted, no read-back)."""
+    vet = geo.doctor_for(farmer.get("lat"), farmer.get("lon"))
+    case_id = db.create_case(farmer, vet["id"] if vet else None)
+    if msg_id:
+        db.execute("UPDATE messages SET case_id=? WHERE id=?", (case_id, msg_id))
+    conv = {"channel_id": farmer["channel_id"], "case_id": case_id, "stage": "gathering",
+            "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
+    await run_agent_turn(ch, farmer, conv, text, stt_lang, msg_id, **({"audio": audio} if audio else {}))
+
+
+async def choose_past(channel_id: str, choice: str, ch: Channel) -> None:
+    """The farmer tapped "<animal>'s last case" ("case:<id>") or "New problem" ("new")."""
+    async with _locks[channel_id]:
+        try:
+            conv = db.get_conversation(channel_id)
+            farmer = db.one("SELECT * FROM farmers WHERE channel_id=?", (channel_id,))
+            if not conv or not farmer:
+                return
+            if choice.startswith("case:"):
+                conv["past_hint"] = int(choice.split(":")[1])
+                text = f"{TAPPED} the button: they are asking about case #{conv['past_hint']}.)"
+            else:
+                conv["no_past"] = True
+                text = f"{TAPPED} the button: this is a new problem, not about an earlier case. Start triage.)"
+            await run_agent_turn(ch, farmer, conv, text, None, None)
+        except Exception:
+            log.exception("could not route the farmer's past-case answer for %s", channel_id)
+
+
+def _is_emergency(text: str) -> bool:
+    return bool(text) and redflags.minimum_urgency(redflags.red_flags(text)) == "red"
+
+
+async def _emergency_while_talking(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], talking: int,
+                                   said: str, lang: str, msg_id: int | None, route: str | None, *,
+                                   text: str | None = None, stt_lang: str | None = None,
+                                   audio: Path | None = None) -> None:
+    """Emergency words while a doctor is working on one of this farmer's cases. Never just a chat message:
+    about that animal, the case turns red, the doctor gets a 🚨 line, the officer is alerted and the farmer is
+    told to call 1962. About another animal (or unclear): a new case, straight into the emergency path."""
+    if route != "case" and not doctors.replying_to_staff(talking, farmer["id"], said, msg_id):
+        await _start_new_case(ch, farmer, msg_id, text or said, stt_lang, audio)
+        return
+    flags = redflags.red_flags(said)
+    db.update_case(talking, urgency="red", needs_human=1)
+    doctors.farmer_said(talking, msg_id)             # the doctor hears the farmer's own words
+    doctors.emergency_note(talking, flags)           # with a 🚨 line on top
+    officials.alert(talking)
+    spoken = languages.phrase("emergency_alerted" if officials.linked() else "emergency_doctors", lang)
+    if not conv or conv.get("case_id") != talking:
+        conv = {"channel_id": farmer["channel_id"], "case_id": talking, "stage": "followup",
+                "followups_asked": 0, "confirm_attempts": 0, "history": [], "photo_paths": []}
+    conv["history"] += [{"role": "farmer", "text": said}, {"role": "pashuvaani", "text": spoken}]
+    db.save_conversation(conv)
+    log.warning("emergency words while a doctor is on case %s: %s", talking, flags)
+    await say(ch, farmer, lang, spoken, case_id=talking)
 
 
 async def _sarvam_heard(msg: InboundMessage, lang: str) -> bool:
@@ -311,7 +515,7 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     allowed = allowed_actions(conv, has_problem)
     if conv["history"] and conv["history"][-1].get("role") == "doctor" and "just_reply" not in allowed:
         allowed.append("just_reply")   # the farmer may be answering the doctor, not PashuVaani
-    said = "" if audio is not None or new_text.startswith(PHOTO_ONLY) else new_text
+    said = "" if audio is not None or new_text.startswith((PHOTO_ONLY, TAPPED)) else new_text
     reply_language = listening.spoken_languages(said, stt_lang)
     flags = redflags.red_flags(farmer_words(conv, case, new_text))
     ctx = {
@@ -325,6 +529,22 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
                                                     (farmer["id"],))]},
         "case": case_context(case),
     }
+    # the farmer's earlier cases: "what happened to my goat?" is answered from them, not triaged as new
+    past = recent_cases(farmer["id"], case_id) if conv["stage"] == "gathering" else []
+    if past:
+        ctx["recent_cases"] = past
+        if conv.get("past_hint"):
+            allowed[:] = ["about_past_case"]
+        elif (not conv.get("no_past") and conv["followups_asked"] == 0 and conv["confirm_attempts"] == 0
+              and redflags.minimum_urgency(flags) != "red"):
+            allowed += ["about_past_case", "ask_if_past_case"]
+    # the official guideline passages that fit this case, for the turn that may give advice (searched on this
+    # computer: no extra AI request). The AI names the ones it used; they become citations for the doctor.
+    gq = ""
+    if "give_advice" in allowed or "followup_update" in allowed:
+        gq = guidelines.case_query(case, " ".join(h["text"] for h in conv["history"] if h.get("role") == "farmer"
+                                                   and str(h.get("text", "")).isascii()))
+        ctx["guidelines"] = guidelines.excerpts(gq)
     photos = [Path(p) for p in conv["photo_paths"] if Path(p).exists()]
 
     # the language to use when the AI gives no answer
@@ -361,6 +581,8 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         if turn.transcript_en:   # the English translation catches dialect words the lists do not know
             flags = list(dict.fromkeys([*flags, *redflags.red_flags(turn.transcript_en)]))
         problems = validate(turn, allowed, heard, flags, reply_language)
+        if turn.action in ("about_past_case", "ask_if_past_case") and turn.past_case_id not in {p["case_id"] for p in past}:
+            problems.append(f"past_case_id must be one of recent_cases: {[p['case_id'] for p in past]}")
         if attempt == 1 and all(p.startswith(WRONG_LANGUAGE) for p in problems):
             problems = []   # a good answer in the wrong language is better than no answer
         if not problems:
@@ -393,6 +615,33 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
     if turn is not None and not turn.understood:
         db.save_conversation(conv)
         await say(ch, farmer, lang, languages.phrase("not_heard", lang), case_id=case_id)
+        return turn
+
+    # heard clearly, but not about animals: say once what PashuVaani is for (never "please speak again"),
+    # and never answer it. Emergency words always win.
+    if turn is not None and turn.off_topic and not flags and turn.action not in ("about_past_case", "ask_if_past_case"):
+        db.save_conversation(conv)
+        await say(ch, farmer, lang, languages.phrase("off_topic", lang), case_id=case_id)
+        return turn
+
+    # a photo of something else (no animal, or another kind of animal): ask for the right one; what the farmer
+    # said with it is kept, the photo is not used
+    new_photo = (db.one("SELECT kind, media_path FROM messages WHERE id=?", (msg_id,)) or {}) if msg_id else {}
+    if turn is not None and new_photo.get("kind") == "image" and new_photo.get("media_path") and not flags:
+        # a second, separate look at the photo alone: the farmer's words must not decide what it shows
+        shows = await agent.what_photo_shows(Path(new_photo["media_path"]))
+        if shows:
+            turn.photo_shows = shows
+    problem = photo_problem(turn, (case or {}).get("species"), new_photo.get("kind") == "image") if turn is not None else None
+    if problem:
+        turn.photo_quality = problem
+    if turn is not None and turn.photo_quality in ("not_relevant", "wrong_animal") and not flags:
+        if new_text.strip():
+            conv["history"].append({"role": "farmer", "text": f"{new_text}  (English: {turn.transcript_en})"})
+        conv["history"].append({"role": "pashuvaani", "text": "(asked for a photo of the right animal)"})
+        db.save_conversation(conv)
+        await say(ch, farmer, lang, languages.phrase("wrong_photo" if turn.photo_quality == "wrong_animal"
+                                                     else "not_animal_photo", lang), case_id=case_id)
         return turn
 
     if turn is not None:
@@ -433,6 +682,23 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         conv["history"].append({"role": "pashuvaani", "text": f"{ask}  {PHOTO_ASKED}"})
         db.save_conversation(conv)
         await say(ch, farmer, lang, ask, case_id=case_id)
+        return turn
+
+    if turn.action in ("about_past_case", "ask_if_past_case"):
+        if not has_problem:
+            db.update_case(case_id, status="info")   # a question, not a new case on the doctors' lists
+        conv["history"].append({"role": "pashuvaani", "text": turn.reply_text})
+        if turn.action == "about_past_case":
+            db.clear_conversation(conv["channel_id"])  # answered: their next words start fresh
+        else:
+            db.save_conversation(conv)
+        await say(ch, farmer, lang, turn.reply_text.strip() or "✅", case_id=case_id)
+        if turn.action == "ask_if_past_case" and getattr(ch, "name", "") == "telegram":
+            p = next(x for x in past if x["case_id"] == turn.past_case_id)
+            label = (p["animal"].split(" ", 1)[-1] if " " in p["animal"] else p["animal"]) or f"#{p['case_id']}"
+            await ch.send_text(farmer["channel_id"], f"👇 #{p['case_id']}", reply_markup={"inline_keyboard": [[
+                {"text": languages.phrase("btn_that_case", lang, name=label), "callback_data": f"past:case:{p['case_id']}"},
+                {"text": languages.phrase("btn_new_problem", lang), "callback_data": "past:new"}]]})
         return turn
 
     if turn.action == "just_reply":
@@ -478,6 +744,8 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             reportable_disease=None if turn.reportable_disease == "none" else turn.reportable_disease,
             nearest_vet=vet, vet_hospital_id=vet["id"] if vet else None,
             followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS,
+            citations=guidelines.cite(turn.guideline_refs, ctx.get("guidelines") or [],
+                                      f"{gq} {turn.condition_en} {' '.join(turn.symptoms_en)}"),
         )
         db.clear_conversation(conv["channel_id"])
         await say(ch, farmer, lang, spoken, summary, case_id=case_id)
@@ -495,6 +763,9 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
         outcome = turn.followup_outcome if turn.followup_outcome != "not_applicable" else "same"
         status = {"improved": "resolved", "same": "followup_same", "worse": "worse"}[outcome]
         fields: dict[str, Any] = {"status": status, "outcome": outcome}
+        was_closed = (case or {}).get("status") == "closed"
+        if was_closed:   # a doctor's check-in on a closed case: it stays closed; the doctor hears the answer
+            fields.pop("status")
         if outcome == "improved":
             spoken, summary = turn.reply_text, turn.summary_text or turn.reply_text
         else:
@@ -502,11 +773,16 @@ async def run_agent_turn(ch: Channel, farmer: dict[str, Any], conv: dict[str, An
             prev = (case or {}).get("urgency") or "green"
             new = turn.urgency if turn.urgency != "none" else "yellow"
             fields["urgency"] = new if URGENCY_RANK[new] > URGENCY_RANK[prev] else prev
-            fields["needs_human"] = 1 if outcome == "worse" else (case or {}).get("needs_human", 0)
+            fields["needs_human"] = 1 if outcome == "worse" and not was_closed else (case or {}).get("needs_human", 0)
+            cites = guidelines.cite(turn.guideline_refs, ctx.get("guidelines") or [], f"{gq} {turn.condition_en}")
+            if cites:
+                fields["citations"] = cites
         db.update_case(case_id, **fields)
         db.clear_conversation(conv["channel_id"])
+        if outcome == "improved":
+            lifecycle.release(case_id)   # resolved: the case has ended
         await say(ch, farmer, lang, spoken, summary, case_id=case_id)
-        if outcome == "worse":
+        if outcome == "worse" and not was_closed:
             doctors.case_ready(case_id)
         return turn
     return turn
@@ -575,6 +851,10 @@ async def _escalate(ch: Channel, farmer: dict[str, Any], conv: dict[str, Any], l
     db.update_case(case_id, status="escalated", urgency=urgency, needs_human=1, nearest_vet=vet,
                    vet_hospital_id=vet["id"] if vet else case.get("vet_hospital_id"),
                    reportable_disease=disease, followup_due=db.now() + config.FOLLOWUP_DELAY_SECONDS, **extra)
+    try:   # no AI advice here: the doctor still sees the guideline pages that match, marked "related"
+        db.update_case(case_id, citations=guidelines.related(db.get_case(case_id)))
+    except Exception:
+        log.exception("could not find guideline pages for case %s", case_id)
     db.clear_conversation(conv["channel_id"])
     text = f"{languages.URGENCY_EMOJI[urgency]} {languages.urgency_label(urgency, lang)}\n{spoken}"
     if urgency == "red":
@@ -613,10 +893,47 @@ async def send_due_followups(ch: Channel, prefix: str = "app:") -> int:
     return sent
 
 
+async def send_doctor_followups(ch: Channel, prefix: str = "app:") -> int:
+    """Check-ins a doctor scheduled from Telegram (⏰): PashuVaani asks the farmer how the animal is now. The
+    answer goes to that doctor and PashuVaani answers it like the 2-day check-in. Works on closed cases too:
+    the case stays closed, the doctor just hears how the animal is."""
+    due = db.query("SELECT c.*, f.channel_id FROM cases c JOIN farmers f ON f.id=c.farmer_id"
+                   " WHERE c.doctor_followup_at <= ?", (db.now(),))
+    sent = 0
+    for c in due:
+        if not str(c["channel_id"]).startswith(prefix):
+            continue
+        async with _locks[c["channel_id"]]:
+            if db.get_conversation(c["channel_id"]):
+                continue   # mid-conversation about something else: try again in a moment
+            farmer = db.one("SELECT * FROM farmers WHERE id=?", (c["farmer_id"],))
+            lang = c["language"] or farmer.get("language") or "hi"
+            vet = db.one("SELECT doctor_name, name FROM vet_hospitals WHERE id=?",
+                         (c["doctor_followup_by"] or c["claimed_by"],)) or {}
+            a = db.one("SELECT name, name_en FROM animals WHERE id=?", (c["animal_id"],)) if c.get("animal_id") else None
+            animal = ((a or {}).get("name") or "").strip() or languages.phrase("your_animal", lang)
+            text = languages.phrase("doctor_followup", lang, doctor=vet.get("doctor_name") or vet.get("name") or "Doctor",
+                                    animal=animal)
+            db.save_conversation({"channel_id": c["channel_id"], "case_id": c["id"], "stage": "followup",
+                                  "followups_asked": 0, "confirm_attempts": 0,
+                                  "history": [{"role": "pashuvaani", "text": text}], "photo_paths": []})
+            db.execute("UPDATE cases SET doctor_followup_at=NULL, followup_sent_at=? WHERE id=?", (db.now(), c["id"]))
+            try:
+                await say(ch, farmer, lang, text, case_id=c["id"])
+                doctors.followup_sent_note(c["id"])
+                sent += 1
+            except Exception:
+                log.exception("doctor check-in send failed for case %s", c["id"])
+    return sent
+
+
 async def followup_loop(ch: Channel, every: float = 30.0, prefix: str = "app:") -> None:
     while True:
         try:
+            if prefix == "app:":   # once, not per channel
+                lifecycle.auto_close_due()
             await send_due_followups(ch, prefix)
+            await send_doctor_followups(ch, prefix)
         except asyncio.CancelledError:
             raise
         except Exception:

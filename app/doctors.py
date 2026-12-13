@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import agent, config, db, languages, speech
+from . import agent, config, db, languages, lifecycle, speech
 
 log = logging.getLogger(__name__)
 
@@ -102,9 +102,157 @@ def linked_doctors() -> list[dict[str, Any]]:
 
 # The buttons under the doctor's chat. Telegram keeps them until a message brings new ones, so they are sent
 # again whenever the doctor takes or finishes a case: "Done" only shows while there is a case to finish.
-KEYBOARD_IDLE = {"keyboard": [[{"text": "📋 Available cases"}]], "resize_keyboard": True, "is_persistent": True}
-KEYBOARD_ON_CASE = {"keyboard": [[{"text": "📋 Available cases"}, {"text": "🩺 My case"}],
-                                 [{"text": "✅ Done with this case"}]], "resize_keyboard": True, "is_persistent": True}
+KEYBOARD_IDLE = {"keyboard": [[{"text": "📋 Available cases"}, {"text": "🗂 All my cases"}]], "resize_keyboard": True,
+                 "is_persistent": True}
+KEYBOARD_ON_CASE = {"keyboard": [[{"text": "📋 Available cases"}, {"text": "🩺 My cases"}],
+                                 [{"text": "🗂 All my cases"}, {"text": "✅ Close case"}]], "resize_keyboard": True,
+                    "is_persistent": True}
+# when a doctor can ask PashuVaani to check on the animal: (callback key, button, seconds from now)
+FOLLOWUP_WHEN = [("1h", "In 1 hour", 3600), ("1d", "Tomorrow", 86400), ("3d", "In 3 days", 3 * 86400),
+                 ("7d", "In 1 week", 7 * 86400)]
+FOLLOWUP_TEST = ("2m", "In 2 min (test)", 120)   # only with PASHUVAANI_DEV=1, for trying it out
+CLOSE_REASONS = [("recovered", "✅ Recovered"), ("referred", "🏥 Referred"), ("died", "✖ Died")]
+
+
+def _when(t: float) -> str:
+    return time.strftime("%d %b, %H:%M", time.localtime(t))
+
+
+def case_history(vet: dict[str, Any], limit: int = 15) -> tuple[str, dict[str, Any] | None]:
+    """Every case this doctor took, newest first, one short line each, with ⏰ buttons to set a check-in."""
+    rows = [_case(r["id"]) for r in db.query("SELECT id FROM cases WHERE claimed_by=? ORDER BY claimed_at DESC"
+                                             " LIMIT ?", (vet["id"], limit))]
+    if not rows:
+        return "🗂 You have not taken any case yet.", None
+    n_open = sum(1 for c in rows if lifecycle.is_open(c))
+    lines = [f"🗂 Your cases ({len(rows)} most recent · {n_open} open)"]
+    for c in rows:
+        if c["status"] == "closed":
+            state = "Closed: " + lifecycle.REASONS.get(c.get("closed_reason") or "", c.get("closed_reason") or "").lower()
+        elif c["status"] == "resolved":
+            state = "Recovered"
+        else:
+            state = "Open"
+        who = ((c.get("farmer") or {}).get("name") or "farmer").split()[0]
+        what = (c.get("condition_en") or "not sure yet")[:40]
+        line = (f"{URGENCY.get(c.get('urgency') or '', '⚪')[:1]} {case_label(c)} · {who} · {what} · "
+                f"{time.strftime('%d %b', time.localtime(c.get('claimed_at') or c['created_at']))} · {state}")
+        if c.get("doctor_followup_at"):
+            line += f" · ⏰ {_when(c['doctor_followup_at'])}"
+        lines.append(line)
+    lines.append("\nTap ⏰ to have PashuVaani ask the farmer how the animal is, at a time you choose.")
+    buttons = [{"text": f"⏰ {case_label(c).split(' (')[0]}", "callback_data": f"fu:{c['id']}"} for c in rows[:10]]
+    return "\n".join(lines), {"inline_keyboard": [buttons[i:i + 2] for i in range(0, len(buttons), 2)]}
+
+
+def followup_question(c: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    who = ((c.get("farmer") or {}).get("name") or "the farmer").split()[0]
+    text = f"⏰ {case_label(c)}: when should PashuVaani ask {who} how the animal is? The answer comes to you here."
+    if c.get("doctor_followup_at"):
+        text += f"\n(Already set for {_when(c['doctor_followup_at'])}.)"
+    options = FOLLOWUP_WHEN + ([FOLLOWUP_TEST] if config.DEV_MODE else [])
+    rows = [[{"text": label, "callback_data": f"fuat:{c['id']}:{key}"} for key, label, _ in options[i:i + 2]]
+            for i in range(0, len(options), 2)]
+    if c.get("doctor_followup_at"):
+        rows.append([{"text": "✖ Cancel the check-in", "callback_data": f"fuat:{c['id']}:off"}])
+    return text, {"inline_keyboard": rows}
+
+
+def schedule_followup(vet: dict[str, Any], c: dict[str, Any], key: str) -> str:
+    if key == "off":
+        db.execute("UPDATE cases SET doctor_followup_at=NULL, doctor_followup_by=NULL WHERE id=?", (c["id"],))
+        return f"✖ Check-in for {case_label(c)} cancelled."
+    seconds = next((s for k, _, s in [*FOLLOWUP_WHEN, FOLLOWUP_TEST] if k == key), None)
+    if seconds is None:
+        return "Please choose a time from the buttons."
+    at = db.now() + seconds
+    db.execute("UPDATE cases SET doctor_followup_at=?, doctor_followup_by=? WHERE id=?", (at, vet["id"], c["id"]))
+    who = ((c.get("farmer") or {}).get("name") or "the farmer").split()[0]
+    return (f"✅ PashuVaani will ask {who} about {case_label(c)} on {_when(at)}, in their language. "
+            "Their answer comes to you here.")
+
+
+def followup_sent_note(case_id: int) -> None:
+    """Tell the doctor their check-in went out."""
+    c = _case(case_id)
+    vet = _vet((c or {}).get("doctor_followup_by") or (c or {}).get("claimed_by"))
+    if c and vet and vet.get("tg_chat"):
+        who = ((c.get("farmer") or {}).get("name") or "the farmer").split()[0]
+        _spawn(_send(_chat(vet), f"⏰ PashuVaani just asked {who} how {case_label(c)} is. Their answer will come here."))
+
+
+def case_label(c: dict[str, Any] | None) -> str:
+    """"#23 · Lakshmi (cow)": the case number with the animal, the same everywhere."""
+    if not c:
+        return "#?"
+    a = c.get("animal") or (db.one("SELECT * FROM animals WHERE id=?", (c["animal_id"],)) if c.get("animal_id") else None) or {}
+    name = (a.get("name_en") or a.get("name") or "").strip()
+    species = c.get("species") or a.get("species") or ""
+    what = f"{name} ({species})" if name and species else (name or species or "animal")
+    return f"#{c['id']} · {what}"
+
+
+def replying_to_staff(case_id: int, farmer_id: int, said: str = "", skip_id: int | None = None) -> bool:
+    """Is the farmer's new message an answer on this case (to the doctor), not a new animal? Yes when it names
+    this case's animal, or comes soon after the last word on the case and names none of their other animals."""
+    c = _case(case_id)
+    if not c:
+        return False
+    text = (said or "").lower()
+    mine = {(c.get("animal") or {}).get(k) or "" for k in ("name", "name_en")} - {""}
+    if any(n.lower() in text for n in mine):
+        return True
+    others = db.query("SELECT name, name_en FROM animals WHERE farmer_id=? AND id IS NOT ?", (farmer_id, c.get("animal_id")))
+    if any((n or "").strip() and n.lower() in text for o in others for n in (o.get("name"), o.get("name_en"))):
+        return False
+    last = db.one("SELECT created_at FROM messages WHERE case_id=? AND kind!='location' AND id IS NOT ?"
+                  " ORDER BY created_at DESC LIMIT 1", (case_id, skip_id))
+    return bool(last) and db.now() - last["created_at"] <= config.REPLY_WINDOW_SECONDS
+
+
+def _open_cases(vet: dict[str, Any]) -> list[dict[str, Any]]:
+    return [_case(r["id"]) for r in db.query("SELECT id FROM cases WHERE claimed_by=? AND status NOT IN"
+                                            " ('closed','resolved') ORDER BY claimed_at DESC LIMIT 8", (vet["id"],))]
+
+
+async def close_case(vet: dict[str, Any], case_id: int, reason: str) -> str:
+    """The doctor closes a case: it ends for good, the farmer is told, the doctor moves to their next case."""
+    c = _case(case_id)
+    if not c or c.get("claimed_by") != vet["id"]:
+        return f"Case #{case_id} is not yours."
+    if not lifecycle.close(case_id, reason):
+        return f"{case_label(c)} was already closed."
+    try:
+        await _tell_farmer(c, "case_closed")
+    except Exception:
+        log.exception("could not tell the farmer that case %s was closed", case_id)
+    rest = _open_cases(vet)
+    db.execute("UPDATE vet_hospitals SET active_case_id=? WHERE id=?", (rest[0]["id"] if rest else None, vet["id"]))
+    msg = f"✅ {case_label(c)} closed: {lifecycle.REASONS.get(reason, reason)}."
+    if rest:
+        msg += f"\nNow talking about {case_label(rest[0])}. Other open cases: {len(rest) - 1}."
+    return msg
+
+
+async def closed_on_app(case_id: int) -> None:
+    """A case closed in the web app: the farmer is told, as when it is closed on Telegram, and the doctor's
+    Telegram shows it too, so both places tell the same story."""
+    c = _case(case_id)
+    if not c:
+        return
+    try:
+        await _tell_farmer(c, "case_closed")
+    except Exception:
+        log.exception("could not tell the farmer that case %s was closed", case_id)
+    vet = _vet(c.get("claimed_by"))
+    if vet and vet.get("tg_chat") and _bot().enabled:
+        vet = _vet(vet["id"])
+        rest = _open_cases(vet)
+        if not vet.get("active_case_id") and rest:
+            db.execute("UPDATE vet_hospitals SET active_case_id=? WHERE id=?", (rest[0]["id"], vet["id"]))
+            vet = _vet(vet["id"])
+        why = lifecycle.REASONS.get(c.get("closed_reason") or "", "closed")
+        _spawn(_send(_chat(vet), f"✅ {case_label(c)} was closed in the PashuVaani app: {why}.", keyboard(vet)))
 
 
 def keyboard(vet: dict[str, Any] | None) -> dict[str, Any]:
@@ -121,7 +269,7 @@ def talking_case(farmer_id: int) -> int | None:
     since = db.now() - config.CONVERSATION_TIMEOUT_SECONDS
     last_staff = "(SELECT MAX(created_at) FROM messages m WHERE m.case_id=c.id AND m.sender='doctor')"
     row = db.one(
-        "SELECT c.id FROM cases c LEFT JOIN vet_hospitals v ON v.id=c.claimed_by AND v.active_case_id=c.id"
+        "SELECT c.id FROM cases c LEFT JOIN vet_hospitals v ON v.id=c.claimed_by"
         " AND v.tg_chat IS NOT NULL LEFT JOIN officials o ON o.id=c.official_id AND o.tg_chat IS NOT NULL"
         " WHERE c.farmer_id=? AND c.status NOT IN ('closed','resolved') AND (v.id IS NOT NULL OR o.id IS NOT NULL)"
         f" AND MAX(COALESCE({last_staff}, 0), COALESCE(c.claimed_at, 0), COALESCE(c.official_at, 0)) > ?"
@@ -136,7 +284,10 @@ def welcome_text(vet: dict[str, Any]) -> str:
             "• Ask any time, by voice or text: \"any cases available?\"\n"
             "• After you accept, just send a voice note or text, in English or any language. PashuVaani "
             "translates it and the farmer hears it as a voice note in their own language.\n"
-            "• Tap ✅ Done with this case when you have finished.")
+            "• With two cases, answer a particular one by swiping on its message and tapping Reply.\n"
+            "• Tap ✅ Close case when you have finished, and say how it ended.\n"
+            "• 🗂 All my cases (or /history): every case you handled. Tap ⏰ to have PashuVaani ask the farmer "
+            "how the animal is, at a time you choose.")
 
 
 # ---------------------------------------------------------------- the case card
@@ -148,6 +299,21 @@ def _case(case_id: int) -> dict[str, Any] | None:
     c["farmer"] = db.one("SELECT * FROM farmers WHERE id=?", (c["farmer_id"],)) or {}
     c["animal"] = db.one("SELECT * FROM animals WHERE id=?", (c["animal_id"],)) if c.get("animal_id") else None
     return c
+
+
+def _previous_case(c: dict[str, Any]) -> str:
+    """The same animal's last case in 30 days, so the doctor sees the history: "🔁 Same animal: #25 ..."."""
+    if not c.get("animal_id"):
+        return ""
+    p = db.one("SELECT * FROM cases WHERE animal_id=? AND id<? AND created_at>=? AND status!='info'"
+               " AND (condition_en IS NOT NULL OR facts_en IS NOT NULL) ORDER BY id DESC LIMIT 1",
+               (c["animal_id"], c["id"], db.now() - 30 * 86400))
+    if not p:
+        return ""
+    ended = lifecycle.REASONS.get(p.get("closed_reason") or "", "") if p["status"] == "closed" else \
+        ("recovered (farmer said better)" if p["status"] == "resolved" else "still open")
+    return (f"🔁 Same animal: #{p['id']} {p.get('condition_en') or p.get('facts_en')} "
+            f"({p.get('urgency') or '?'}), {ended.lower() or p['status']}, {time.strftime('%d %b', time.localtime(p['created_at']))}")
 
 
 def summary(c: dict[str, Any], full: bool = False) -> str:
@@ -170,6 +336,9 @@ def summary(c: dict[str, Any], full: bool = False) -> str:
     lines.append(f"👨‍🌾 {who}" + (f" · {place}" if place else ""))
     if c.get("reportable_disease"):
         lines.append(f"⚠️ Possible notifiable disease: {c['reportable_disease']}")
+    before = _previous_case(c)
+    if before:
+        lines.append(before)
     if full:
         if c.get("facts_en"):
             lines.append(f"\nWhat the farmer confirmed: {c['facts_en']}")
@@ -183,7 +352,12 @@ def summary(c: dict[str, Any], full: bool = False) -> str:
 
 def _offer_text(c: dict[str, Any]) -> str:
     until = time.strftime("%H:%M", time.localtime(c.get("offer_expires_at") or db.now()))
-    return f"{summary(c)}\n\n⏱ Open for {config.OFFER_TIMEOUT_SECONDS // 60} min (until {until}). First to accept takes it."
+    text = f"{summary(c)}\n\n⏱ Open for {config.OFFER_TIMEOUT_SECONDS // 60} min (until {until}). First to accept takes it."
+    other = db.one("SELECT id, claimed_by FROM cases WHERE farmer_id=? AND id!=? AND claimed_by IS NOT NULL"
+                   " AND status NOT IN ('closed','resolved') ORDER BY claimed_at DESC LIMIT 1", (c["farmer_id"], c["id"]))
+    if other:
+        text += f"\n👩‍⚕️ {doctor_name(_vet(other['claimed_by']))} is already helping this farmer (case #{other['id']})."
+    return text
 
 
 def _buttons(case_id: int, with_pass: bool = True) -> dict[str, Any]:
@@ -296,6 +470,8 @@ async def accept(vet: dict[str, Any], case_id: int) -> tuple[bool, str]:
     c = _case(case_id)
     if not c:
         return False, f"There is no case #{case_id}."
+    if not lifecycle.is_open(c):
+        return False, f"Case #{case_id} is already closed."
     if c.get("claimed_by") and c["claimed_by"] != vet["id"]:
         return False, f"{doctor_name(_vet(c['claimed_by']))} is already working on case #{case_id}."
     if c.get("claimed_by") != vet["id"] and not claim(vet["id"], case_id):
@@ -346,6 +522,24 @@ def _detail_buttons(case_id: int, has_voice: bool) -> dict[str, Any]:
     return {"inline_keyboard": [row]}
 
 
+def sources_text(c: dict[str, Any]) -> str:
+    """Where the advice came from: the guideline pages the AI used, with a quote and a link to the page."""
+    cites = c.get("citations")
+    if not isinstance(cites, list):   # None: advised before citations existed
+        return ""
+    if not cites:
+        if c.get("status") in ("advised", "followup_sent", "followup_same", "worse") and c.get("condition_en"):
+            return "\n📚 No guideline page matched: this advice is from the AI's general knowledge."
+        return ""
+    used = all(x.get("used", True) for x in cites)
+    lines = ["\n📚 Advice based on:" if used else "\n📚 Related guideline pages (no AI advice was given):"]
+    for x in cites[:3]:
+        lines.append(f"• {x['title']} ({x['publisher']}), page {x['page']}\n  “{x['quote']}”")
+        if x.get("url"):
+            lines.append(f"  🔗 {x['url']}")
+    return "\n".join(lines)
+
+
 def case_card(c: dict[str, Any]) -> str:
     """Only what matters about the case: who, what, how urgent, what PashuVaani already told the farmer."""
     text = summary(c, full=False)
@@ -356,6 +550,7 @@ def case_card(c: dict[str, Any]) -> str:
         text += f"\n💬 PashuVaani told the farmer: {c['condition_en']} ({URGENCY.get(c.get('urgency') or '', 'not triaged')})"
     elif c.get("status") == "escalated":
         text += "\n💬 PashuVaani gave no advice: it handed the case straight to a doctor."
+    text += sources_text(c)
     f = c.get("farmer") or {}
     text += f"\n\n📞 {f['phone']}" if f.get("phone") else "\n\n📞 No phone number: talk to the farmer here."
     lat, lon = c.get("lat") or f.get("lat"), c.get("lon") or f.get("lon")
@@ -434,7 +629,8 @@ async def _tell_claimed_doctor(case_id: int) -> None:
 
 async def expire_due() -> int:
     """Offers past their 5 minutes: tell the farmer (1962 for red cases) and mark the doctors' cards."""
-    due = db.query("SELECT id FROM cases WHERE offer_state='offered' AND claimed_by IS NULL AND offer_expires_at<=?",
+    due = db.query("SELECT id FROM cases WHERE offer_state='offered' AND claimed_by IS NULL AND offer_expires_at<=?"
+                   " AND status NOT IN ('closed','resolved')",
                    (db.now(),))
     done = 0
     for row in due:
@@ -481,9 +677,11 @@ COMMANDS: dict[str, list[str]] = {
     "list": ["available", "available cases", "any case", "any cases", "any new case", "new case", "new cases",
              "pending", "pending cases", "open cases", "waiting", "cases", "list", "next case",
              "கேஸ் இருக்கா", "கேஸ்", "புது கேஸ்", "வழக்கு", "केस", "कोई केस", "नया केस", "मामले"],
+    "history": ["all my cases", "history", "case history", "past cases", "old cases", "all cases", "mycases",
+                "my history", "cases i handled", "எல்லா கேஸ்", "पुराने केस", "सारे केस"],
     "mine": ["my case", "my cases", "active case", "current case", "case details", "details",
              "என் கேஸ்", "मेरा केस"],
-    "done": ["done", "done with this case", "finished", "close case", "close this case", "end case",
+    "done": ["done", "done with this case", "finished", "close", "close case", "close this case", "end case",
              "முடிந்தது", "முடிஞ்சது", "हो गया", "खत्म"],
     "accept": ["accept", "i accept", "accept it", "accept case", "i will take it", "i ll take it", "take it",
                "ஏற்கிறேன்", "எடுக்கிறேன்", "स्वीकार", "मैं लूंगा", "मैं लूँगा"],
@@ -505,11 +703,11 @@ def command_of(text: str, on_case: bool = False) -> tuple[str | None, int | None
         return "switch", n
     if on_case:
         bare = re.sub(r"\s*\d+$", "", t)
-        for intent in ("accept", "done", "mine", "list", "help"):
+        for intent in ("history", "accept", "done", "mine", "list", "help"):
             if any(bare == _norm(p) for p in COMMANDS[intent]):
                 return intent, n
         return None, None
-    for intent in ("accept", "done", "mine", "list", "help"):
+    for intent in ("history", "accept", "done", "mine", "list", "help"):
         for phrase in COMMANDS[intent]:
             p = _norm(phrase)
             if t == p or (len(p.split()) > 1 and p in t) or (len(words) <= 4 and p in words):
@@ -567,7 +765,8 @@ async def handle(vet: dict[str, Any], p: dict[str, Any]) -> None:
     bot = _bot()
     chat = _chat(vet)
     if p["kind"] == "doctor_cb":
-        action, _, num = p["data"].partition(":")
+        action, _, rest = p["data"].partition(":")
+        num = rest.split(":")[0]
         case_id = int(num) if num.isdigit() else 0
         if action in ("chat", "hear"):
             c = db.get_case(case_id)
@@ -579,6 +778,33 @@ async def handle(vet: dict[str, Any], p: dict[str, Any]) -> None:
                 await send_chat(chat, case_id)
             elif mine and not await send_voice(chat, case_id):
                 await _send(chat, "The farmer did not send a voice note about this case.")
+            return
+        if action in ("fu", "fuat"):
+            await bot._call("answerCallbackQuery", json={"callback_query_id": p["callback_id"]})
+            c = _case(case_id)
+            if not c or c.get("claimed_by") != vet["id"]:
+                await _send(chat, f"Case #{case_id} is not one of yours.")
+            elif action == "fu":
+                await _send(chat, *followup_question(c))
+            else:
+                msg = schedule_followup(vet, c, p["data"].split(":")[2] if p["data"].count(":") >= 2 else "")
+                await (_edit(chat, p["reply_to"], msg) if p.get("reply_to") else _send(chat, msg))
+            return
+        if action in ("close", "sw"):
+            await bot._call("answerCallbackQuery", json={"callback_query_id": p["callback_id"]})
+            if action == "close":
+                reason = p["data"].split(":")[2] if p["data"].count(":") >= 2 else "recovered"
+                msg = await close_case(vet, case_id, reason)
+                if p.get("reply_to"):
+                    await _edit(chat, p["reply_to"], msg)
+                await _send(chat, "Ready for the next case.", keyboard(_vet(vet["id"])))
+            else:
+                c = db.get_case(case_id)
+                if c and c.get("claimed_by") == vet["id"] and lifecycle.is_open(c):
+                    db.execute("UPDATE vet_hospitals SET active_case_id=? WHERE id=?", (case_id, vet["id"]))
+                    await send_case_details(_vet(vet["id"]), case_id)
+                else:
+                    await _send(chat, f"Case #{case_id} is not open for you.")
             return
         if action != "acc" and action != "pass":
             await bot._call("answerCallbackQuery", json={"callback_query_id": p["callback_id"]})
@@ -650,21 +876,47 @@ async def handle(vet: dict[str, Any], p: dict[str, Any]) -> None:
         else:
             await _answer(vet, f"Case #{num} is not yours or not available.", "That case is not available.", by_voice)
         return
+    if intent == "history":
+        text, markup = case_history(vet)
+        await _answer(vet, text, "Here are the cases you handled.", by_voice, markup)
+        return
     if intent == "mine":
-        if active:
+        mine = _open_cases(vet)
+        if len(mine) == 1 and active:
             await send_case_details(vet, active)
+        elif mine:
+            lines = ["🩺 Your open cases:"] + [f"{'▶ ' if m['id'] == active else '• '}{case_label(m)} · "
+                                              f"{((m.get('farmer') or {}).get('name') or 'farmer').split()[0]}"
+                                              + ("  (talking now)" if m["id"] == active else "") for m in mine]
+            lines.append("\nA plain message goes to ▶. To answer another case, swipe on its message and Reply.")
+            rows = [[{"text": f"Switch to {case_label(m)}", "callback_data": f"sw:{m['id']}"}]
+                    for m in mine if m["id"] != active]
+            await _answer(vet, "\n".join(lines), f"You have {len(mine)} open cases.", by_voice,
+                          {"inline_keyboard": rows} if rows else None)
         else:
             text, spoken, markup = await list_cases(vet)
-            await _answer(vet, "You are not on a case right now.\n\n" + text, spoken, by_voice, markup)
+            await _answer(vet, "You have no open case.\n\n" + text, spoken, by_voice, markup)
         return
     if intent == "done":
-        db.execute("UPDATE vet_hospitals SET active_case_id=NULL WHERE id=?", (vet["id"],))
-        msg = (f"✅ Finished with case #{active}. The farmer still gets PashuVaani's 2-day check-in."
-               if active else "You have no case open.")
-        await _answer(vet, msg, "Done. Finished with this case." if active else msg, by_voice, KEYBOARD_IDLE)
+        target = num if num and (db.get_case(num) or {}).get("claimed_by") == vet["id"] else active
+        if not target:
+            await _answer(vet, "You have no case open.", "You have no case open.", by_voice, KEYBOARD_IDLE)
+            return
+        c = _case(target)
+        await _send(chat, f"Close {case_label(c)}? How did it end?",
+                    {"inline_keyboard": [[{"text": t, "callback_data": f"close:{target}:{r}"} for r, t in CLOSE_REASONS]]})
         return
 
-    # anything else is for the farmer on the doctor's current case
+    # anything else is for the farmer: the case of the message the doctor replied to, else the current case
+    rc = p.get("reply_case")
+    if rc and rc != active:
+        c = db.get_case(rc)
+        if c and c.get("claimed_by") == vet["id"] and lifecycle.is_open(c):
+            active = rc
+            db.execute("UPDATE vet_hospitals SET active_case_id=? WHERE id=?", (rc, vet["id"]))
+    if active and not lifecycle.is_open(db.get_case(active)):
+        db.execute("UPDATE vet_hospitals SET active_case_id=NULL WHERE id=?", (vet["id"],))
+        active = None
     if not active:
         taken = _taken_note(vet)
         text, spoken, markup = await list_cases(vet)
@@ -679,7 +931,8 @@ async def handle(vet: dict[str, Any], p: dict[str, Any]) -> None:
         await _send(chat, "Sorry, that could not be sent to the farmer. Please try again.")
         return
     farmer = db.one("SELECT f.name FROM cases c JOIN farmers f ON f.id=c.farmer_id WHERE c.id=?", (active,)) or {}
-    echo = f"✅ Sent to {farmer.get('name') or 'the farmer'} (case #{active}), as a voice note:\n{out['for_farmer']}"
+    echo = (f"✅ Sent to {farmer.get('name') or 'the farmer'} about {case_label(_case(active))}, as a voice note:\n"
+            f"{out['for_farmer']}")
     if out["said_en"] and out["said_en"] != out["for_farmer"]:
         echo += f"\n\n(You said: {out['said_en']})"
     await _send(chat, echo)
@@ -783,11 +1036,32 @@ def farmer_said(case_id: int | None, message_id: int | None) -> bool:
     staff = False
     if vet and vet.get("tg_chat"):
         _spawn(_forward(_chat(vet), case_id, message_id))
-        staff = vet.get("active_case_id") == case_id
+        # any open case the doctor holds (a doctor can hold several; Reply picks which one they answer)
+        staff = lifecycle.is_open(c) and max(c.get("claimed_at") or 0, _last_staff_word(case_id)) \
+            > db.now() - config.CONVERSATION_TIMEOUT_SECONDS
     if off:   # the official calling about this emergency hears the farmer too
         _spawn(_forward(_chat(off), case_id, message_id))
         staff = staff or (c.get("official_at") or 0) > db.now() - config.CONVERSATION_TIMEOUT_SECONDS
     return staff
+
+
+def emergency_note(case_id: int, flags: list[str]) -> None:
+    """The farmer said emergency words on a case this doctor holds: a loud line above their words."""
+    c = _case(case_id)
+    vet = _vet((c or {}).get("claimed_by"))
+    if not c or not vet or not vet.get("tg_chat"):
+        return
+    signs = ", ".join(f for f in flags if f) or "emergency signs"
+    _spawn(_send(_chat(vet), f"🚨 EMERGENCY on {case_label(c)}: the farmer just said {signs}. "
+                             "They were told to call 1962 now"
+                             + ("; the district officer was alerted" if db.one("SELECT 1 AS x FROM officials WHERE tg_chat"
+                                                                              " IS NOT NULL") else "")
+                             + ". Please contact them now."))
+
+
+def _last_staff_word(case_id: int) -> float:
+    r = db.one("SELECT MAX(created_at) AS t FROM messages WHERE case_id=? AND sender='doctor'", (case_id,))
+    return (r or {}).get("t") or 0
 
 
 async def _forward(chat: str, case_id: int, message_id: int) -> None:
@@ -799,19 +1073,20 @@ async def _forward(chat: str, case_id: int, message_id: int) -> None:
     m = db.one("SELECT * FROM messages WHERE id=?", (message_id,)) or m
     await _fill_english([m])
     name = (db.one("SELECT name FROM farmers WHERE id=?", (m["farmer_id"],)) or {}).get("name") or "Farmer"
+    tag = f"{case_label(_case(case_id))} · {name.split()[0]}"
     words = (m.get("translation_en") or m.get("transcript") or "").strip()
     try:
         if m["kind"] == "audio" and str(m.get("media_path", "")).endswith(".ogg") and Path(m["media_path"]).exists():
             with Path(m["media_path"]).open("rb") as fh:
-                await _bot()._call("sendVoice", data={"chat_id": chat, "caption": f"👨‍🌾 {name} (case #{case_id})"},
+                await _bot()._call("sendVoice", data={"chat_id": chat, "caption": f"👨‍🌾 {tag}"},
                                    files={"voice": (Path(m["media_path"]).name, fh, "audio/ogg")})
         if m["kind"] == "image" and m.get("media_path") and Path(m["media_path"]).exists():
             with Path(m["media_path"]).open("rb") as fh:
-                await _bot()._call("sendPhoto", data={"chat_id": chat, "caption": f"👨‍🌾 {name} (case #{case_id})"},
+                await _bot()._call("sendPhoto", data={"chat_id": chat, "caption": f"👨‍🌾 {tag}"},
                                    files={"photo": (Path(m["media_path"]).name, fh)})
         if words:
             original = (m.get("transcript") or "").strip()
-            text = f"👨‍🌾 {name} (case #{case_id}): {words}"
+            text = f"👨‍🌾 {tag}: {words}"
             if original and original != words:
                 text += f"\n({original})"
             await _send(chat, text)

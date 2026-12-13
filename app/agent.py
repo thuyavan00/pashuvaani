@@ -22,7 +22,8 @@ from . import config, gemini, glossary, languages
 
 log = logging.getLogger(__name__)
 
-Action = Literal["ask_followup", "confirm_facts", "give_advice", "escalate_to_human", "followup_update", "just_reply"]
+Action = Literal["ask_followup", "confirm_facts", "give_advice", "escalate_to_human", "followup_update", "just_reply",
+                 "about_past_case", "ask_if_past_case"]
 LangKey = Literal["hi", "bho", "mr", "kn", "ta", "te", "bn", "or", "en"]
 
 
@@ -42,6 +43,11 @@ class HerdMention(BaseModel):
 class TriageTurn(BaseModel):
     language: LangKey
     understood: bool
+    # what the photo itself shows, decided before reading the farmer's words; our code compares it with the
+    # animal the farmer named (app/conversation.py photo_problem)
+    photo_shows: Literal["no_photo", "no_animal", "cow", "buffalo", "goat", "sheep", "pig", "poultry", "dog",
+                         "other_animal"] = "no_photo"
+    off_topic: bool = False   # clearly heard, but nothing to do with animals: the backend gives a fixed answer
     heard_text: str = ""      # voice note attached: exactly what the farmer said, in their own script
     transcript_en: str
     animal: Species
@@ -49,7 +55,7 @@ class TriageTurn(BaseModel):
     herd: list[HerdMention] = Field(default_factory=list)
     symptoms_en: list[str]
     duration_days: int = Field(ge=0)
-    photo_quality: Literal["none", "clear", "blurry", "not_relevant"]
+    photo_quality: Literal["none", "clear", "blurry", "not_relevant", "wrong_animal"]
     photo_findings_en: str
     farmer_confirmed: Literal["yes", "corrected", "unclear", "not_applicable"]
     action: Action
@@ -64,6 +70,8 @@ class TriageTurn(BaseModel):
     summary_text: str
     note_for_doctor: str = ""      # the farmer asked to tell the doctor something: the note, in their language
     note_for_doctor_en: str = ""   # the same note in English
+    guideline_refs: list[str] = Field(default_factory=list)   # the <guidelines> excerpts used, e.g. ["G1", "G3"]
+    past_case_id: int = 0          # about_past_case / ask_if_past_case: which of recent_cases, else 0
 
 
 def _schema() -> dict[str, Any]:
@@ -127,6 +135,12 @@ Set reportable_disease when the signs fit:
   the farmer not to open or move the carcass (in plain words in first_aid).
 A suspected reportable disease is at least yellow.
 
+# When the farmer corrects themselves
+Farmers speak, not type, and change their words mid-sentence: "the rash is on her head, no, no, on the leg,
+no, on the thigh" means one rash, on the thigh. "Two days, no, three days" means three days. Keep only the
+final version of anything the farmer corrects, in symptoms_en, the read-back and the advice; do not list
+the places or numbers they took back.
+
 # How a conversation goes
 Each turn you get the current stage, the actions allowed right now, what has been said so far, and
 the farmer's new message (transcribed from their voice, so expect speech-to-text errors and mixed
@@ -158,6 +172,31 @@ languages). Pick exactly one action from allowed_actions.
   telling you about their herd ("I bought 2 goats", "one goat died"), asking you to pass a note to the
   doctor, or just greeting you. Do what they ask (see "You are also the farmer's assistant") and reply
   briefly to confirm what you did. Do not invent a health problem.
+
+# The farmer's earlier cases
+context.recent_cases lists this farmer's cases from the last 30 days (newest first): the case number, the
+animal, the problem, how urgent, its status, how and when it ended, the doctor, and the doctor's last words.
+Two actions use it, and only when they are in allowed_actions:
+- about_past_case: the farmer asks about one of those cases, not about a new sickness: "what happened to my
+  goat?", "what did the doctor say?", "is Megarajan's case over?", "what should I do for Deepak?" (the advice
+  given). Answer in reply_text, in their language, ONLY from that case's details (never invent what a doctor
+  said or did), in at most 50 words, and end by asking if there is a new problem. Set past_case_id.
+- ask_if_past_case: you cannot tell whether they ask about an earlier case or report a new problem. Typical:
+  a short question naming an animal (or "my goat") whose case is recent, with no new signs. Ask one short
+  question naming that case, e.g. "Are you asking about Megarajan's ear bleeding that the doctor closed a few
+  minutes ago, or is this a new problem?" Set past_case_id to that case.
+If the farmer describes signs of sickness, it is a new problem: triage as usual, even for an animal that had
+a case before (you may mention the earlier case in one short phrase). A closed case is never reopened.
+When the farmer tapped a button, the message starts with "(The farmer tapped" and says what they chose.
+
+# Official guidelines
+Sometimes you get <guidelines>: short excerpts from official manuals (India's NDDB and DAHD, FAO, WOAH),
+each with a ref (G1, G2, ...). When you give advice or a follow-up update, base the likely problem and the
+first-aid steps on them where they fit, and put the ref of every excerpt you actually used in
+guideline_refs. A doctor sees these as citations, so list only excerpts that really support what you said,
+and only refs that were given to you. If none fit, leave guideline_refs empty and use what you know.
+Some manuals are written for vets and name drugs or doses: never pass those on. The medicine rule above
+always wins. At other steps leave guideline_refs empty.
 
 # Listen like a person: follow the conversation
 Read conversation_so_far before answering. Answer what the farmer just said; never repeat a question
@@ -210,11 +249,26 @@ Fill herd with every animal or group the farmer mentions in this message, so the
 # Other fields
 - heard_text: when the farmer's voice note is attached as audio, write exactly what they said, in their
   own language and script (do not translate). Otherwise "".
-- understood = false only if the message is unclear: noise, cut off, unrelated, or so garbled you cannot
-  tell what the farmer means. Then the backend asks them to speak again.
+- understood = false only if the message is unclear: noise, cut off, or so garbled you cannot tell what the
+  farmer means. Then the backend asks them to speak again. A clear message about something else is not
+  "unclear": use off_topic.
+- off_topic = true when you heard the message clearly but it has nothing to do with the farmer's animals,
+  their health, their herd, the doctor or PashuVaani: cricket, films, politics, loans, crop or market prices,
+  weather, homework, jokes, general knowledge, or a person's own illness. Never answer such a question; the
+  backend says a fixed sentence that PashuVaani only helps with livestock. Keep understood = true.
+  Anything about animals is on topic: feeding, milk, vaccination, breeding, buying or selling animals,
+  greetings, notes for the doctor. When unsure, it is on topic (false).
 - animals_affected and duration_days: 0 means unknown.
-- photo_quality: "none" if no photo was given; "blurry" if it is too dark or blurred to see the
-  problem. With a blurry photo, still advise from the voice note.
+- photo_shows: look at the attached photo FIRST, before reading what the farmer said, and say only what is
+  really in it: "no_photo" when no photo is attached; "no_animal" when it shows no animal at all (a person, a
+  field, a chart, a document, a screenshot, food, a vehicle); otherwise the kind of animal you see. Do not let
+  the farmer's words change this: if the photo shows a chart, it is "no_animal" even if they talk of lumps.
+- photo_quality: "none" if no photo was given; "clear" if it shows the animal; "blurry" if it is too dark or
+  blurred to see the problem (still advise from the voice note); "not_relevant" if it shows no animal at all
+  (a person, a field, a document, a screenshot, food, a vehicle); "wrong_animal" if it shows a different kind
+  of animal from the one the farmer is talking about (they talk about a cow and the photo is a goat, a dog or
+  a hen). A cow and a buffalo can look alike: do not call that wrong. With "not_relevant" or "wrong_animal",
+  do not use the photo for symptoms or photo_findings_en; the backend asks for the right photo.
 - summary_text: one or two lines for a text message, in the farmer's language: the likely problem and
   what to do.
 - For fields that do not apply this turn, use "", [], 0, "none" or "not_applicable".
@@ -261,6 +315,7 @@ def build_user_content(ctx: dict[str, Any], new_message: str, photos: list[Path]
         "emergency_signs_in_farmers_words": ctx.get("red_flags", []),
         "farmer": ctx.get("farmer", {}),
         "case_so_far": ctx.get("case", {}),
+        "recent_cases": ctx.get("recent_cases", []),
     }
     blocks: list[dict[str, Any]] = []
     for p in photos[-3:]:
@@ -271,6 +326,8 @@ def build_user_content(ctx: dict[str, Any], new_message: str, photos: list[Path]
         f"<context>\n{json.dumps(context, ensure_ascii=False, indent=1)}\n</context>\n"
         f"<conversation_so_far>\n{history}\n</conversation_so_far>\n"
         + (f"<glossary>\n{hints}\n</glossary>\n" if hints else "")
+        + ("<guidelines>\n" + "\n\n".join(f"[{g['ref']}] {g['source']}\n{g['text']}" for g in ctx["guidelines"])
+           + "\n</guidelines>\n" if ctx.get("guidelines") else "")
         + f"<photos_attached>{len(blocks)}</photos_attached>\n"
         f"<farmer_new_message>\n{new_message}\n</farmer_new_message>"
     )
@@ -563,6 +620,28 @@ TRANSLATE_SCHEMA = {
     "properties": {"translations": {"type": "array", "items": {"type": "string"}}},
     "required": ["translations"],
 }
+
+
+PHOTO_KINDS = ["no_animal", "cow", "buffalo", "goat", "sheep", "pig", "poultry", "dog", "other_animal"]
+PHOTO_SYSTEM = ("You look at one photo a farmer sent to a livestock helpline. Say only what is really in it, nothing "
+                "else: \"no_animal\" if there is no animal (a person, a field, a chart, a document, a screenshot, "
+                "food, a vehicle), otherwise the kind of animal you see.")
+PHOTO_SCHEMA = {"type": "object", "properties": {"shows": {"type": "string", "enum": PHOTO_KINDS}}, "required": ["shows"]}
+
+
+async def what_photo_shows(path: Path) -> str | None:
+    """A separate look at a new photo, without the farmer's words, so they cannot sway it ("lumps" on a chart).
+    None when it cannot tell (no Gemini, an error): then the photo is not questioned."""
+    block = _image_block(path)
+    if block is None or not gemini.enabled():
+        return None
+    try:
+        out = await gemini.generate_json(PHOTO_SYSTEM, _gemini_parts([block, {"type": "text", "text": "What is in this photo?"}]),
+                                         PHOTO_SCHEMA, temperature=0.0, timeout=20)
+    except Exception as e:
+        log.warning("could not check what the photo shows: %s", e)
+        return None
+    return out.get("shows") if out.get("shows") in PHOTO_KINDS else None
 
 
 async def translate_to_english(texts: list[str]) -> list[str]:
